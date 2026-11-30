@@ -5,21 +5,27 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from skimage.segmentation import clear_border
 
+from metricas import (
+    evaluarLocalizacion,
+    evaluarSegmentacion,
+    mapaErrorFrontera,
+)
+
 
 # ==============================================================================
 # CONFIGURACIÓN GENERAL
 # ==============================================================================
-# RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/n0293.jpg"
-RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/n0013.jpg"
+RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0004.jpg"
 CARPETA_MASKS = "./VA_P2_Public_Dataset/Masks"
 CARPETA_SALIDA = "ejecuciones"
 METODO_TAG = "otsu2_open_close_mirror_hough"
 
 MIRROR_HORIZONTAL = False  # Simula un ojo reflejado (disco en el lado opuesto)
 SIGMA_GAUSS = 50
-TAM_ROI = 601
+TAM_ROI = 600
 TAM_APERTURA = 15
-TAM_CIERRE = 51
+TAM_CIERRE = 50
+TOLERANCIA_FRONTERA_PX = 5.0  # Tolerancia (px) para el Boundary F1-score (BF-score)
 
 
 # ==============================================================================
@@ -300,8 +306,38 @@ def anadirLeyenda(ax, etiqueta_disco, etiqueta_copa):
     ax.legend(handles=leyenda, loc="upper right", fontsize=9, framealpha=0.8)
 
 
-def crearFiguras(img_rgb, loc, otsu, hough, sigma_gauss=SIGMA_GAUSS):
-    """Construye las 5 figuras del flujo completo para visualizar y guardar."""
+def dibujarPanelFrontera(ax, roi_rgb, pred_roi, gt_roi, metricas_est, titulo, vmax=40.0):
+    """Dibuja la frontera GT (blanco) y la frontera predicha coloreada según su error en píxeles."""
+    mapa, _, frontera_gt = mapaErrorFrontera(pred_roi, gt_roi)
+
+    # Fondo atenuado para que destaquen las fronteras
+    ax.imshow((roi_rgb.astype(np.float32) * 0.45).astype(np.uint8))
+
+    ys_g, xs_g = np.nonzero(frontera_gt)
+    if xs_g.size > 0:
+        ax.scatter(xs_g, ys_g, c="white", s=3, linewidths=0, label="Frontera GT")
+
+    ys_p, xs_p = np.nonzero(~np.isnan(mapa))
+    sc = None
+    if xs_p.size > 0:
+        sc = ax.scatter(
+            xs_p, ys_p, c=mapa[ys_p, xs_p],
+            cmap="RdYlGn_r", vmin=0.0, vmax=vmax,
+            s=5, linewidths=0, label="Frontera Pred. (error px)",
+        )
+
+    tol = metricas_est["tolerancia_px"]
+    ax.set_title(
+        f"{titulo}\n"
+        f"Dice={metricas_est['dice']:.3f} | ASSD={metricas_est['assd_px']:.1f}px | "
+        f"HD95={metricas_est['hd95_px']:.1f}px | BF@{tol:.0f}px={metricas_est['bf_score']:.3f}",
+        fontsize=10,
+    )
+    return sc
+
+
+def crearFiguras(img_rgb, loc, otsu, hough, m_otsu=None, m_hough=None, sigma_gauss=SIGMA_GAUSS):
+    """Construye las 6 figuras del flujo completo (incluyendo validación de fronteras)."""
     cx, cy = loc["centro"]
     x1, y1, x2, y2 = loc["bbox"]
     roi_rgb = loc["roi_rgb"]
@@ -416,28 +452,81 @@ def crearFiguras(img_rgb, loc, otsu, hough, sigma_gauss=SIGMA_GAUSS):
     anadirLeyenda(axes5[2], "Hough Elipse Disco", "Hough Elipse Copa")
     finalizarFigura(fig5, axes5)
 
+    # --- Ventana 6: Validación enfocada en la frontera de las máscaras (Otsu vs Hough) ---
+    fig6 = None
+    if m_otsu is not None and m_hough is not None:
+        fig6, axes6 = plt.subplots(2, 2, figsize=(14, 12), num="Validación de fronteras (Error en píxeles)")
+        paneles6 = [
+            (axes6[0, 0], otsu["cierre_r"], loc["roi_gt_disco"], m_otsu["disco"], "Disco — Otsu (Cierre)"),
+            (axes6[0, 1], hough["mascara_elip_r"], loc["roi_gt_disco"], m_hough["disco"], "Disco — Hough Elipses"),
+            (axes6[1, 0], otsu["cierre_g"], loc["roi_gt_copa"], m_otsu["copa"], "Copa — Otsu (Cierre)"),
+            (axes6[1, 1], hough["mascara_elip_g"], loc["roi_gt_copa"], m_hough["copa"], "Copa — Hough Elipses"),
+        ]
+        sc_ref = None
+        for ax, pred_roi, gt_roi, met, titulo in paneles6:
+            sc = dibujarPanelFrontera(ax, roi_rgb, pred_roi, gt_roi, met, titulo, vmax=40.0)
+            if sc is not None:
+                sc_ref = sc
+            ax.axis("off")
+
+        fig6.tight_layout(rect=[0, 0, 0.92, 1])
+        if sc_ref is not None:
+            cbar_ax = fig6.add_axes([0.93, 0.15, 0.02, 0.7])
+            cbar = fig6.colorbar(sc_ref, cax=cbar_ax)
+            cbar.set_label("Distancia a frontera GT (píxeles)")
+
     return {
         "1_original_y_canales.png": fig1,
         "2_mascaras_y_cierres.png": fig2,
         "3_roi_y_comparacion.png": fig3,
         "4_bordes_y_hough.png": fig4,
         "5_hough_vs_gt.png": fig5,
+        "6_validacion_fronteras.png": fig6,
     }
 
 
 # ==============================================================================
 # 6. FLUJO PRINCIPAL
 # ==============================================================================
-def imprimirResumen(loc, otsu, hough):
+def imprimirResumen(loc, otsu, hough, m_loc, m_otsu, m_hough):
     cx, cy = loc["centro"]
     x1, y1, x2, y2 = loc["bbox"]
     print(f"Centroide (Gauss sigma={SIGMA_GAUSS}): ({cx}, {cy}) | ROI: x=[{x1}, {x2}], y=[{y1}, {y2}]")
+    print(
+        f"Localización vs GT -> Error centroide: {m_loc['error_centroide_px']:.1f} px | "
+        f"Cobertura disco en ROI: {100 * m_loc['cobertura_disco_roi']:.1f} %"
+    )
     print(f"Otsu Canal R (Disco, R>10)    -> Umbral: {otsu['umbral_r']:.0f}")
     print(f"Otsu Canal G (Copa, en disco) -> Umbral: {otsu['umbral_g']:.0f}")
 
     for nombre, elip in [("Disco", hough["elipse_disco"]), ("Copa ", hough["elipse_copa"])]:
         if elip is not None:
             print(f"Hough Elipse  {nombre} -> centro=({elip[0]:.1f}, {elip[1]:.1f}), a={elip[2]:.1f}, b={elip[3]:.1f}, ang={elip[4]:.1f}°, votos={elip[5]}")
+
+    tol = TOLERANCIA_FRONTERA_PX
+    print(f"\n--- Métricas de segmentación (Región + Frontera, tol={tol:.0f} px) ---")
+    print(f"{'Estructura / Método':<24} {'Dice':>7} {'IoU':>7} {'Prec':>7} {'Sens':>7} {'ASSD':>8} {'HD95':>8} {'HD':>8} {f'BF@{tol:.0f}px':>8}")
+    print("-" * 92)
+    for est, nombre_est in [("disco", "Disco"), ("copa", "Copa")]:
+        for met, nombre_m in [(m_otsu, "Otsu (cierre)"), (m_hough, "Hough Elipses")]:
+            m = met[est]
+            print(
+                f"{f'{nombre_est} - {nombre_m}':<24} "
+                f"{m['dice']:7.3f} {m['iou']:7.3f} {m['precision']:7.3f} {m['sensibilidad']:7.3f} "
+                f"{m['assd_px']:7.1f}px {m['hd95_px']:7.1f}px {m['hd_px']:7.1f}px {m['bf_score']:7.3f}"
+            )
+
+    print("\n--- Ratio Copa-Disco (CDR vertical) ---")
+    for met, nombre_m in [(m_otsu, "Otsu (cierre)"), (m_hough, "Hough Elipses")]:
+        c = met["cdr"]
+        print(
+            f"  {nombre_m:<15} -> CDR pred: {c['cdr_pred']:.3f} | CDR GT: {c['cdr_gt']:.3f} | "
+            f"Error: {c['error_cdr']:+.3f} (|err|={c['error_abs_cdr']:.3f})"
+        )
+
+
+def redondearSeguro(valor, decimales=4):
+    return None if (valor is None or np.isnan(valor)) else round(float(valor), decimales)
 
 
 def main():
@@ -454,11 +543,22 @@ def main():
     usar_mitad_derecha = loc["centro"][0] < (img_rgb.shape[1] // 2)
     hough = ajustarHough(otsu["cierre_r"], otsu["cierre_g"], usar_mitad_derecha=usar_mitad_derecha)
 
-    # 5. Mostrar resumen por consola y construir figuras
-    imprimirResumen(loc, otsu, hough)
-    figuras = crearFiguras(img_rgb, loc, otsu, hough, SIGMA_GAUSS)
+    # 5. Paso 4: Evaluación cuantitativa (localización, región, frontera y CDR)
+    m_loc = evaluarLocalizacion(loc["centro"], loc["bbox"], gt_disco)
+    m_otsu = evaluarSegmentacion(
+        otsu["cierre_r"], otsu["cierre_g"], gt_disco, gt_copa,
+        bbox=loc["bbox"], tolerancia_px=TOLERANCIA_FRONTERA_PX,
+    )
+    m_hough = evaluarSegmentacion(
+        hough["mascara_elip_r"], hough["mascara_elip_g"], gt_disco, gt_copa,
+        bbox=loc["bbox"], tolerancia_px=TOLERANCIA_FRONTERA_PX,
+    )
 
-    # 6. Guardar resultados antes de mostrar las ventanas
+    # 6. Mostrar resumen por consola y construir figuras
+    imprimirResumen(loc, otsu, hough, m_loc, m_otsu, m_hough)
+    figuras = crearFiguras(img_rgb, loc, otsu, hough, m_otsu, m_hough, SIGMA_GAUSS)
+
+    # 7. Guardar resultados antes de mostrar las ventanas
     guardarEjecucion(figuras, params={
         "imagen": nombre_img,
         "metodo_tag": METODO_TAG,
@@ -471,9 +571,37 @@ def main():
         "apertura": TAM_APERTURA,
         "cierre": TAM_CIERRE,
         "roi": TAM_ROI,
+        "tolerancia_frontera_px": TOLERANCIA_FRONTERA_PX,
         "centroide": loc["centro"],
-        "elipse_disco": tuple(round(v, 1) for v in hough["elipse_disco"]) if hough["elipse_disco"] else None,
-        "elipse_copa": tuple(round(v, 1) for v in hough["elipse_copa"]) if hough["elipse_copa"] else None,
+        "error_centroide_px": redondearSeguro(m_loc["error_centroide_px"], 2),
+        "cobertura_disco_roi": redondearSeguro(m_loc["cobertura_disco_roi"], 4),
+        "elipse_disco": tuple(round(float(v), 1) for v in hough["elipse_disco"]) if hough["elipse_disco"] else None,
+        "elipse_copa": tuple(round(float(v), 1) for v in hough["elipse_copa"]) if hough["elipse_copa"] else None,
+        "otsu_disco_dice": redondearSeguro(m_otsu["disco"]["dice"], 4),
+        "otsu_disco_assd_px": redondearSeguro(m_otsu["disco"]["assd_px"], 2),
+        "otsu_disco_hd95_px": redondearSeguro(m_otsu["disco"]["hd95_px"], 2),
+        "otsu_disco_hd_px": redondearSeguro(m_otsu["disco"]["hd_px"], 2),
+        "otsu_disco_bf_score": redondearSeguro(m_otsu["disco"]["bf_score"], 4),
+        "otsu_copa_dice": redondearSeguro(m_otsu["copa"]["dice"], 4),
+        "otsu_copa_assd_px": redondearSeguro(m_otsu["copa"]["assd_px"], 2),
+        "otsu_copa_hd95_px": redondearSeguro(m_otsu["copa"]["hd95_px"], 2),
+        "otsu_copa_hd_px": redondearSeguro(m_otsu["copa"]["hd_px"], 2),
+        "otsu_copa_bf_score": redondearSeguro(m_otsu["copa"]["bf_score"], 4),
+        "otsu_cdr_pred": redondearSeguro(m_otsu["cdr"]["cdr_pred"], 4),
+        "otsu_cdr_abs_error": redondearSeguro(m_otsu["cdr"]["error_abs_cdr"], 4),
+        "hough_disco_dice": redondearSeguro(m_hough["disco"]["dice"], 4),
+        "hough_disco_assd_px": redondearSeguro(m_hough["disco"]["assd_px"], 2),
+        "hough_disco_hd95_px": redondearSeguro(m_hough["disco"]["hd95_px"], 2),
+        "hough_disco_hd_px": redondearSeguro(m_hough["disco"]["hd_px"], 2),
+        "hough_disco_bf_score": redondearSeguro(m_hough["disco"]["bf_score"], 4),
+        "hough_copa_dice": redondearSeguro(m_hough["copa"]["dice"], 4),
+        "hough_copa_assd_px": redondearSeguro(m_hough["copa"]["assd_px"], 2),
+        "hough_copa_hd95_px": redondearSeguro(m_hough["copa"]["hd95_px"], 2),
+        "hough_copa_hd_px": redondearSeguro(m_hough["copa"]["hd_px"], 2),
+        "hough_copa_bf_score": redondearSeguro(m_hough["copa"]["bf_score"], 4),
+        "hough_cdr_pred": redondearSeguro(m_hough["cdr"]["cdr_pred"], 4),
+        "hough_cdr_gt": redondearSeguro(m_hough["cdr"]["cdr_gt"], 4),
+        "hough_cdr_abs_error": redondearSeguro(m_hough["cdr"]["error_abs_cdr"], 4),
     })
 
     plt.show()

@@ -9,6 +9,34 @@ umbral_otsu_g: 66.0
 apertura: 15
 cierre: 50
 roi: 600
+tolerancia_frontera_px: 5.0
 centroide: (390, 979)
-elipse_disco: (np.float64(570.0), np.float64(430.0), np.float64(112.4), 75.0, 78.0, 9)
+error_centroide_px: 59.71
+cobertura_disco_roi: 1.0
+elipse_disco: (570.0, 430.0, 112.4, 75.0, 78.0, 9.0)
 elipse_copa: None
+otsu_disco_dice: 0.0
+otsu_disco_assd_px: 204.97
+otsu_disco_hd95_px: 361.59
+otsu_disco_hd_px: 389.65
+otsu_disco_bf_score: 0.0
+otsu_copa_dice: 0.0
+otsu_copa_assd_px: 349.34
+otsu_copa_hd95_px: 435.72
+otsu_copa_hd_px: 438.62
+otsu_copa_bf_score: 0.0
+otsu_cdr_pred: 0.0579
+otsu_cdr_abs_error: 0.3851
+hough_disco_dice: 0.0
+hough_disco_assd_px: 251.19
+hough_disco_hd95_px: 423.29
+hough_disco_hd_px: 428.51
+hough_disco_bf_score: 0.0
+hough_copa_dice: 0.0
+hough_copa_assd_px: None
+hough_copa_hd95_px: None
+hough_copa_hd_px: None
+hough_copa_bf_score: 0.0
+hough_cdr_pred: 0.0
+hough_cdr_gt: 0.443
+hough_cdr_abs_error: 0.443
