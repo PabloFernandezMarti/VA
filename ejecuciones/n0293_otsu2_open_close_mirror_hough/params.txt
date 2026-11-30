@@ -1,0 +1,14 @@
+imagen: n0293
+metodo_tag: otsu2_open_close_mirror_hough
+metodo: Otsu 2 etapas + apertura + clear_border + cierre + Hough Elipses (auto mitad limpia, mirror test)
+mirror_horizontal: False
+lado_guia: derecha
+sigma_gauss: 50
+umbral_otsu_r: 155.0
+umbral_otsu_g: 66.0
+apertura: 15
+cierre: 50
+roi: 600
+centroide: (390, 979)
+elipse_disco: (np.float64(570.0), np.float64(430.0), np.float64(112.4), 75.0, 78.0, 9)
+elipse_copa: None

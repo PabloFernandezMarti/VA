@@ -9,16 +9,17 @@ from skimage.segmentation import clear_border
 # ==============================================================================
 # CONFIGURACIÓN GENERAL
 # ==============================================================================
-RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0001.jpg"
+# RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/n0293.jpg"
+RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/n0013.jpg"
 CARPETA_MASKS = "./VA_P2_Public_Dataset/Masks"
 CARPETA_SALIDA = "ejecuciones"
 METODO_TAG = "otsu2_open_close_mirror_hough"
 
-MIRROR_HORIZONTAL = True  # Simula un ojo reflejado (disco en el lado opuesto)
+MIRROR_HORIZONTAL = False  # Simula un ojo reflejado (disco en el lado opuesto)
 SIGMA_GAUSS = 50
-TAM_ROI = 600
+TAM_ROI = 601
 TAM_APERTURA = 15
-TAM_CIERRE = 50
+TAM_CIERRE = 51
 
 
 # ==============================================================================
