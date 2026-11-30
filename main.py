@@ -3,26 +3,29 @@ import cv2
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from skimage.segmentation import clear_border
 
 
 # ==============================================================================
 # CONFIGURACIÓN GENERAL
 # ==============================================================================
-RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/n0230.jpg"
+RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0001.jpg"
 CARPETA_MASKS = "./VA_P2_Public_Dataset/Masks"
 CARPETA_SALIDA = "ejecuciones"
-METODO_TAG = "otsu2_hough"
+METODO_TAG = "otsu2_open_close_mirror_hough"
 
+MIRROR_HORIZONTAL = True  # Simula un ojo reflejado (disco en el lado opuesto)
 SIGMA_GAUSS = 50
 TAM_ROI = 600
+TAM_APERTURA = 15
 TAM_CIERRE = 50
 
 
 # ==============================================================================
 # 1. CARGA DE DATOS Y GUARDADO DE RESULTADOS
 # ==============================================================================
-def cargarImagenYgt(ruta_imagen, carpeta_masks=CARPETA_MASKS):
-    """Carga la imagen RGB y las máscaras binarias de Ground Truth (disco y copa)."""
+def cargarImagenYgt(ruta_imagen, carpeta_masks=CARPETA_MASKS, mirror=MIRROR_HORIZONTAL):
+    """Carga la imagen RGB y las máscaras binarias de Ground Truth (con mirror horizontal opcional)."""
     img_bgr = cv2.imread(ruta_imagen)
     img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
 
@@ -32,6 +35,12 @@ def cargarImagenYgt(ruta_imagen, carpeta_masks=CARPETA_MASKS):
 
     gt_disco = (gt >= 1).astype(np.uint8)
     gt_copa = (gt == 2).astype(np.uint8)
+
+    if mirror:
+        img_rgb = cv2.flip(img_rgb, 1)
+        gt_disco = cv2.flip(gt_disco, 1)
+        gt_copa = cv2.flip(gt_copa, 1)
+
     return nombre_img, img_rgb, gt_disco, gt_copa
 
 
@@ -95,24 +104,33 @@ def calcularUmbralOtsu(imagen, mascara_valida):
     return float(umbral)
 
 
-def segmentarOtsuDosEtapas(roi_r, roi_g, tam_cierre=TAM_CIERRE):
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tam_cierre, tam_cierre))
+def limpiarBordes(mascara_bin):
+    """Elimina componentes conexas pegadas al borde de la ROI (con seguro si queda vacía)."""
+    limpia = clear_border(mascara_bin).astype(np.uint8)
+    return limpia if np.any(limpia) else mascara_bin
 
-    # Etapa 1: Otsu en canal R (ignorando borde negro R <= 10) + cierre -> Disco.
+
+def segmentarOtsuDosEtapas(roi_r, roi_g, tam_apertura=TAM_APERTURA, tam_cierre=TAM_CIERRE):
+    kernel_apertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tam_apertura, tam_apertura))
+    kernel_cierre = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tam_cierre, tam_cierre))
+
+    # Etapa 1: Otsu en canal R (ignorando borde negro R <= 10) + apertura + limpiar bordes + cierre -> Disco.
     umbral_r = calcularUmbralOtsu(roi_r, roi_r > 10)
     mascara_r = (roi_r > umbral_r).astype(np.uint8)
-    cierre_r = cv2.morphologyEx(mascara_r, cv2.MORPH_CLOSE, kernel)
+    apertura_r = limpiarBordes(cv2.morphologyEx(mascara_r, cv2.MORPH_OPEN, kernel_apertura))
+    cierre_r = cv2.morphologyEx(apertura_r, cv2.MORPH_CLOSE, kernel_cierre)
 
-    # Etapa 2: Otsu en canal G restringido al disco + cierre -> Copa.
+    # Etapa 2: Otsu en canal G restringido al disco + apertura + limpiar bordes + cierre -> Copa.
     roi_g_disco = roi_g * cierre_r
     umbral_g = calcularUmbralOtsu(roi_g, cierre_r == 1)
     mascara_g = ((roi_g > umbral_g) & (cierre_r == 1)).astype(np.uint8)
-    cierre_g = cv2.morphologyEx(mascara_g, cv2.MORPH_CLOSE, kernel)
+    apertura_g = limpiarBordes(cv2.morphologyEx(mascara_g, cv2.MORPH_OPEN, kernel_apertura))
+    cierre_g = cv2.morphologyEx(apertura_g, cv2.MORPH_CLOSE, kernel_cierre)
 
     return {
-        "umbral_r": umbral_r, "mascara_r": mascara_r, "cierre_r": cierre_r,
+        "umbral_r": umbral_r, "mascara_r": mascara_r, "apertura_r": apertura_r, "cierre_r": cierre_r,
         "roi_g_disco": roi_g_disco,
-        "umbral_g": umbral_g, "mascara_g": mascara_g, "cierre_g": cierre_g,
+        "umbral_g": umbral_g, "mascara_g": mascara_g, "apertura_g": apertura_g, "cierre_g": cierre_g,
     }
 
 
@@ -123,6 +141,36 @@ def segmentarOtsuDosEtapas(roi_r, roi_g, tam_cierre=TAM_CIERRE):
 def extraerBordesBinarios(mascara_bin):
     kernel_3 = np.ones((3, 3), np.uint8)
     return (mascara_bin - cv2.erode(mascara_bin, kernel_3)).astype(np.uint8)
+
+
+def bordesGuiaMitadLimpia(bordes_bin, mascara_bin, usar_mitad_derecha=True):
+    """
+    Corta los bordes binarios a la mitad vertical (en el centroide X de la máscara)
+    y se queda solo con la mitad que mira hacia el centro del ojo:
+      - Si el disco está a la izquierda (usar_mitad_derecha=True): usa x >= x_corte.
+      - Si el disco está a la derecha   (usar_mitad_derecha=False): usa x <= x_corte.
+    Después refleja esa mitad respecto a x_corte para guiar una elipse simétrica.
+    """
+    ys_m, xs_m = np.nonzero(mascara_bin)
+    if xs_m.size == 0:
+        return bordes_bin.copy(), bordes_bin.copy(), bordes_bin.shape[1] // 2
+
+    x_corte = int(round(xs_m.mean()))
+
+    bordes_mitad = bordes_bin.copy()
+    if usar_mitad_derecha:
+        bordes_mitad[:, :x_corte] = 0
+    else:
+        bordes_mitad[:, x_corte + 1:] = 0
+
+    # Reflejar la mitad limpia respecto al eje x = x_corte para completar la elipse guía
+    bordes_guia = bordes_mitad.copy()
+    ys_d, xs_d = np.nonzero(bordes_mitad)
+    xs_ref = 2 * x_corte - xs_d
+    validos = (xs_ref >= 0) & (xs_ref < bordes_bin.shape[1])
+    bordes_guia[ys_d[validos], xs_ref[validos]] = 1
+
+    return bordes_mitad, bordes_guia, x_corte
 
 
 def houghElipse(bordes_bin, escala=0.15, min_ratio=0.6, paso_b=1.5):
@@ -196,13 +244,16 @@ def dibujarElipse(imagen, elipse, color, grosor=-1):
     cv2.ellipse(imagen, (int(round(xc)), int(round(yc))), (max(1, int(round(a))), max(1, int(round(b)))), angulo, 0, 360, color, grosor)
 
 
-def ajustarHough(cierre_r, cierre_g):
-    """Extrae bordes binarios y ajusta elipses de Hough para disco y copa."""
+def ajustarHough(cierre_r, cierre_g, usar_mitad_derecha=True):
+    """Extrae bordes binarios, usa la mitad limpia como guía y ajusta elipses de Hough."""
     bordes_r = extraerBordesBinarios(cierre_r)
     bordes_g = extraerBordesBinarios(cierre_g)
 
-    elip_disco = houghElipse(bordes_r)
-    elip_copa = houghElipse(bordes_g)
+    bordes_r_mitad, bordes_r_guia, x_corte_r = bordesGuiaMitadLimpia(bordes_r, cierre_r, usar_mitad_derecha)
+    bordes_g_mitad, bordes_g_guia, x_corte_g = bordesGuiaMitadLimpia(bordes_g, cierre_g, usar_mitad_derecha)
+
+    elip_disco = houghElipse(bordes_r_guia)
+    elip_copa = houghElipse(bordes_g_guia)
 
     mascara_elip_r = np.zeros_like(cierre_r, dtype=np.uint8)
     mascara_elip_g = np.zeros_like(cierre_g, dtype=np.uint8)
@@ -211,6 +262,10 @@ def ajustarHough(cierre_r, cierre_g):
 
     return {
         "bordes_r": bordes_r, "bordes_g": bordes_g,
+        "bordes_r_mitad": bordes_r_mitad, "bordes_g_mitad": bordes_g_mitad,
+        "bordes_r_guia": bordes_r_guia, "bordes_g_guia": bordes_g_guia,
+        "x_corte_r": x_corte_r, "x_corte_g": x_corte_g,
+        "lado_guia": "derecha" if usar_mitad_derecha else "izquierda",
         "elipse_disco": elip_disco, "elipse_copa": elip_copa,
         "mascara_elip_r": mascara_elip_r, "mascara_elip_g": mascara_elip_g,
     }
@@ -272,15 +327,17 @@ def crearFiguras(img_rgb, loc, otsu, hough, sigma_gauss=SIGMA_GAUSS):
         ax.set_title(titulo)
     finalizarFigura(fig1, axes1)
 
-    # --- Ventana 2: Máscaras Otsu y cierres en la ROI ---
-    fig2, axes2 = plt.subplots(2, 3, figsize=(15, 9), num="Máscaras Otsu y cierres (ROI)")
+    # --- Ventana 2: Máscaras Otsu, apertura y cierres en la ROI ---
+    fig2, axes2 = plt.subplots(2, 4, figsize=(18, 9), num="Máscaras Otsu, apertura y cierres (ROI)")
     paneles2 = [
         (loc["roi_r"], "ROI - Canal R (Disco)", None),
         (otsu["mascara_r"], f"Otsu Canal R (umbral={otsu['umbral_r']:.0f})", (0, 1)),
-        (otsu["cierre_r"], "Cierre Canal R (Disco)", (0, 1)),
+        (otsu["apertura_r"], f"Apertura + clear_border ({TAM_APERTURA}px)", (0, 1)),
+        (otsu["cierre_r"], f"Cierre Disco ({TAM_CIERRE}px)", (0, 1)),
         (otsu["roi_g_disco"], "ROI - Canal G (dentro del disco)", None),
         (otsu["mascara_g"], f"Otsu Canal G en disco (umbral={otsu['umbral_g']:.0f})", (0, 1)),
-        (otsu["cierre_g"], "Cierre Canal G (Copa)", (0, 1)),
+        (otsu["apertura_g"], f"Apertura + clear_border ({TAM_APERTURA}px)", (0, 1)),
+        (otsu["cierre_g"], f"Cierre Copa ({TAM_CIERRE}px)", (0, 1)),
     ]
     for ax, (img, titulo, rango) in zip(axes2.ravel(), paneles2):
         kw = {"vmin": rango[0], "vmax": rango[1]} if rango else {}
@@ -310,19 +367,26 @@ def crearFiguras(img_rgb, loc, otsu, hough, sigma_gauss=SIGMA_GAUSS):
     anadirLeyenda(axes3[3], "Pred. Disco (Otsu R)", "Pred. Copa (Otsu G)")
     finalizarFigura(fig3, axes3)
 
-    # --- Ventana 4: Bordes binarios y ajuste de elipses con Hough ---
-    bordes_r_vis = cv2.cvtColor(hough["bordes_r"] * 255, cv2.COLOR_GRAY2RGB)
+    # --- Ventana 4: Mitad guía y ajuste de elipses con Hough ---
+    lado = hough["lado_guia"]
+    cond = ">=" if lado == "derecha" else "<="
+    bordes_r_mitad_vis = cv2.cvtColor(hough["bordes_r_mitad"] * 255, cv2.COLOR_GRAY2RGB)
+    cv2.line(bordes_r_mitad_vis, (hough["x_corte_r"], 0), (hough["x_corte_r"], bordes_r_mitad_vis.shape[0] - 1), (255, 0, 0), 2)
+    bordes_r_vis = cv2.cvtColor(hough["bordes_r_guia"] * 255, cv2.COLOR_GRAY2RGB)
     dibujarElipse(bordes_r_vis, hough["elipse_disco"], (255, 255, 0), grosor=3)
-    bordes_g_vis = cv2.cvtColor(hough["bordes_g"] * 255, cv2.COLOR_GRAY2RGB)
+
+    bordes_g_mitad_vis = cv2.cvtColor(hough["bordes_g_mitad"] * 255, cv2.COLOR_GRAY2RGB)
+    cv2.line(bordes_g_mitad_vis, (hough["x_corte_g"], 0), (hough["x_corte_g"], bordes_g_mitad_vis.shape[0] - 1), (255, 0, 0), 2)
+    bordes_g_vis = cv2.cvtColor(hough["bordes_g_guia"] * 255, cv2.COLOR_GRAY2RGB)
     dibujarElipse(bordes_g_vis, hough["elipse_copa"], (0, 255, 255), grosor=3)
 
-    fig4, axes4 = plt.subplots(2, 3, figsize=(15, 9), num="Bordes binarios y Hough Elipses (ROI)")
+    fig4, axes4 = plt.subplots(2, 3, figsize=(15, 9), num=f"Mitad {lado} guía y Hough Elipses (ROI)")
     paneles4 = [
-        (hough["bordes_r"], "Bordes binarios Disco (Otsu R)", "gray", (0, 1)),
-        (bordes_r_vis, "Hough Elipse sobre bordes Disco", None, None),
+        (bordes_r_mitad_vis, f"Mitad {lado} Disco (x {cond} {hough['x_corte_r']})", None, None),
+        (bordes_r_vis, "Guía simétrica + Hough Elipse (Disco)", None, None),
         (hough["mascara_elip_r"], "Máscara Elipse Hough (Disco)", "gray", (0, 1)),
-        (hough["bordes_g"], "Bordes binarios Copa (Otsu G)", "gray", (0, 1)),
-        (bordes_g_vis, "Hough Elipse sobre bordes Copa", None, None),
+        (bordes_g_mitad_vis, f"Mitad {lado} Copa (x {cond} {hough['x_corte_g']})", None, None),
+        (bordes_g_vis, "Guía simétrica + Hough Elipse (Copa)", None, None),
         (hough["mascara_elip_g"], "Máscara Elipse Hough (Copa)", "gray", (0, 1)),
     ]
     for ax, (img, titulo, cmap, rango) in zip(axes4.ravel(), paneles4):
@@ -382,11 +446,12 @@ def main():
     # 2. Paso 1: Localizar disco y recortar ROI
     loc = localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, SIGMA_GAUSS, TAM_ROI)
 
-    # 3. Paso 2: Segmentación Otsu en 2 etapas dentro de la ROI
-    otsu = segmentarOtsuDosEtapas(loc["roi_r"], loc["roi_g"], TAM_CIERRE)
+    # 3. Paso 2: Segmentación Otsu en 2 etapas dentro de la ROI (apertura + cierre)
+    otsu = segmentarOtsuDosEtapas(loc["roi_r"], loc["roi_g"], TAM_APERTURA, TAM_CIERRE)
 
-    # 4. Paso 3: Bordes binarios + Transformada de Hough (elipses)
-    hough = ajustarHough(otsu["cierre_r"], otsu["cierre_g"])
+    # 4. Paso 3: Bordes binarios + guía en la mitad limpia + Transformada de Hough (elipses)
+    usar_mitad_derecha = loc["centro"][0] < (img_rgb.shape[1] // 2)
+    hough = ajustarHough(otsu["cierre_r"], otsu["cierre_g"], usar_mitad_derecha=usar_mitad_derecha)
 
     # 5. Mostrar resumen por consola y construir figuras
     imprimirResumen(loc, otsu, hough)
@@ -396,10 +461,13 @@ def main():
     guardarEjecucion(figuras, params={
         "imagen": nombre_img,
         "metodo_tag": METODO_TAG,
-        "metodo": "Otsu 2 etapas en ROI + Hough Elipses sobre bordes binarios",
+        "metodo": "Otsu 2 etapas + apertura + clear_border + cierre + Hough Elipses (auto mitad limpia, mirror test)",
+        "mirror_horizontal": MIRROR_HORIZONTAL,
+        "lado_guia": hough["lado_guia"],
         "sigma_gauss": SIGMA_GAUSS,
         "umbral_otsu_r": otsu["umbral_r"],
         "umbral_otsu_g": otsu["umbral_g"],
+        "apertura": TAM_APERTURA,
         "cierre": TAM_CIERRE,
         "roi": TAM_ROI,
         "centroide": loc["centro"],

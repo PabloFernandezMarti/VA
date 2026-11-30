@@ -1,0 +1,12 @@
+imagen: n0230
+metodo_tag: otsu2_open_close_hough
+metodo: Otsu 2 etapas en ROI + apertura + cierre + Hough Elipses sobre bordes binarios
+sigma_gauss: 50
+umbral_otsu_r: 146.0
+umbral_otsu_g: 100.0
+apertura: 15
+cierre: 50
+roi: 600
+centroide: (311, 934)
+elipse_disco: (np.float64(256.7), np.float64(306.7), np.float64(164.1), 145.0, 77.1, 30)
+elipse_copa: (np.float64(300.0), np.float64(303.3), np.float64(111.4), 75.0, 38.9, 39)

@@ -65,23 +65,31 @@ Al evaluar esta localización sobre las **40 imágenes de desarrollo (`dev`)**, 
 
 ---
 
-## 4. Situación actual: Transformada de Hough para elipses sobre bordes binarios
+## 4. Transformada de Hough para elipses y refinamiento de bordes
 
-Incluso tras el cierre morfológico, las máscaras de Otsu conservan muescas provocadas por vasos gruesos y contornos irregulares que se alejan de la forma suave del *ground truth*. Además, el disco y la copa no siempre son círculos perfectos (por ejemplo, en `g0002` tienen una forma claramente elíptica e inclinada), por lo que un ajuste solo a círculos resulta insuficiente.
+Incluso tras el cierre morfológico, las máscaras de Otsu conservan muescas provocadas por vasos gruesos y contornos irregulares que se alejan de la forma suave del *ground truth*. Además, el disco y la copa suelen ser verticalmente elípticos e inclinados (por ejemplo, en `g0002` o `n0023`). Tras probar tanto Hough para círculos como Hough para elipses, **descartamos la variante de círculos y nos quedamos únicamente con elipses**, ya que se ajustan mejor a la geometría real del disco y de la copa.
 
-Para aproximar mejor la geometría real estamos probando:
-1. **Extracción de bordes binarios:** se obtienen los bordes de 1 píxel directamente a partir de las máscaras binarias de Otsu tras el cierre (`mascara - erode(mascara)`), siguiendo la recomendación de trabajar sobre bordes binarios para simplificar la detección y evitar el ruido de textura y vasos de la imagen en escala de grises.
-2. **Transformada de Hough para elipses (`houghElipse`):** se aplica el algoritmo de Xie & Ji (2002) sobre los bordes binarios del disco y de la copa (reduciendo la resolución de los puntos de borde para mantener tiempos bajos) para detectar la elipse `(centro, a, b, ángulo)` con mayor número de votos en cada máscara y generar una segmentación final más cercana al *ground truth*.
+Sobre la base de Otsu en 2 etapas y Hough para elipses, incorporamos tres refinamientos clave:
+
+1. **Limpieza morfológica antes del cierre (`apertura + clear_border → cierre`):**
+   - Antes del cierre elíptico (`50×50`), aplicamos una **apertura morfológica (`15×15`)** para eliminar pequeñas manchas externas de la retina y romper puentes finos que unían la retina con el disco.
+   - A continuación aplicamos **`clear_border`** (`skimage.segmentation.clear_border`, con respaldo si la máscara quedase vacía) para eliminar cualquier componente conexa pegada a los bordes de la ROI `600×600`, aprovechando que el disco óptico es una región acotada en su interior.
+2. **Extracción de bordes binarios (`mascara - erode(mascara)`):**
+   - Se extrae el contorno interior de 1 píxel directamente sobre las máscaras binarias limpias mediante resta morfológica, evitando los parámetros adicionales y el ruido de textura que introduciría Canny sobre escala de grises.
+3. **Guía simétrica con la mitad limpia del borde (`bordesGuiaMitadLimpia`) y prueba con espejo (`MIRROR_HORIZONTAL`):**
+   - En las retinografías, el haz principal de vasos sanguíneos entra por el lado nasal (el lado exterior respecto al centro del ojo), deformando ese borde mientras que el lado que mira hacia la mácula resulta mucho más limpio.
+   - Cortamos los bordes binarios por el centroide horizontal (`x_corte`), seleccionamos automáticamente la mitad limpia según la posición del disco (`x >= x_corte` si el disco está en la mitad izquierda de la imagen; `x <= x_corte` si está en la mitad derecha) y la reflejamos simétricamente respecto a `x_corte` para guiar el ajuste de **`houghElipse`** (Xie & Ji, 2002).
+   - Se añade el parámetro `MIRROR_HORIZONTAL` (`cv2.flip(..., 1)`) para validar que el método funciona de forma simétrica también cuando el disco aparece en el lado derecho (pensando en el conjunto privado de evaluación).
 
 ---
 
 ## 5. Seguimiento de pruebas y próximos pasos
 
-- **Registro de ejecuciones:** cada ejecución de `main.py` guarda automáticamente en `ejecuciones/<imagen>_<metodo_tag>/` las cinco figuras generadas (canales y localización de ROI, máscaras/cierres Otsu, comparación Otsu vs. *ground truth*, bordes binarios con elipses de Hough, y comparación final de Hough frente al *ground truth*) junto con `params.txt`.
+- **Registro de ejecuciones:** cada ejecución de `main.py` guarda automáticamente en `ejecuciones/<imagen>_<metodo_tag>/` las cinco figuras generadas (canales y localización de ROI, máscaras Otsu + apertura/`clear_border` + cierres, comparación Otsu vs. *ground truth*, mitad limpia guía con elipses de Hough, y comparación final de Hough Elipses frente al *ground truth*) junto con `params.txt`.
 - **Pendiente de abordar:**
-  - Evaluar el pipeline completo (Otsu en 2 etapas + Hough para elipses) sobre todo el conjunto de imágenes de desarrollo.
-  - Implementar métricas cuantitativas frente al *ground truth* (error de localización del disco, Dice/IoU de disco y copa, y error en el cálculo del CDR).
-  - Analizar los casos donde falle el ajuste (p. ej. si conviene filtrar la componente conexa principal antes de extraer bordes o ajustar restricciones de relación de ejes) y documentar comparativas para la memoria.
+  - Evaluar cuantitativamente el pipeline completo actual sobre las 40 imágenes de desarrollo (`dev`) y comparar variantes.
+  - Implementar el cálculo del **CDR** (Objetivo 3) y las métricas cuantitativas frente al *ground truth* (Objetivo 4: localización, Dice/Precisión/Sensibilidad/distancia a fronteras de disco y copa, y MAE del CDR).
+  - Documentar las comparativas y preparar la evaluación final sobre `test` y el conjunto privado.
 
 Importante: mirar si se puede ajustar algo más otsu
 Explicar en memoria porque hacemos mascara - erode(mascara) y no canny

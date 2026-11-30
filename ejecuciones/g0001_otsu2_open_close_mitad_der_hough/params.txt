@@ -1,0 +1,12 @@
+imagen: g0001
+metodo_tag: otsu2_open_close_mitad_der_hough
+metodo: Otsu 2 etapas + apertura + clear_border + cierre + Hough Elipses (guía mitad derecha)
+sigma_gauss: 50
+umbral_otsu_r: 148.0
+umbral_otsu_g: 138.0
+apertura: 15
+cierre: 50
+roi: 600
+centroide: (322, 873)
+elipse_disco: (np.float64(256.7), np.float64(303.3), np.float64(163.4), 145.0, -88.8, 56)
+elipse_copa: (np.float64(293.3), np.float64(310.0), np.float64(98.0), 95.0, 17.8, 51)
