@@ -117,7 +117,7 @@ def segmentarOtsuDosEtapas(roi_r, roi_g, tam_cierre=TAM_CIERRE):
 
 
 # ==============================================================================
-# 4. PASO 3: BORDES BINARIOS Y TRANSFORMADA DE HOUGH (CÍRCULOS Y ELIPSES)
+# 4. PASO 3: BORDES BINARIOS Y TRANSFORMADA DE HOUGH (ELIPSES)
 # ==============================================================================
 """Extrae el contorno interior (1 píxel) mediante resta morfológica A - (A ⊖ B)."""
 def extraerBordesBinarios(mascara_bin):
@@ -189,54 +189,6 @@ def houghElipse(bordes_bin, escala=0.15, min_ratio=0.6, paso_b=1.5):
     return mejor_elipse
 
 
-def houghCirculo(bordes_bin, escala=0.2):
-    """
-    Transformada de Hough estándar para círculos (xc, yc, r) sobre bordes binarios.
-    Devuelve (xc, yc, r, votos) en coordenadas originales.
-    """
-    h, w = bordes_bin.shape
-    nh, nw = max(1, int(round(h * escala))), max(1, int(round(w * escala)))
-    ys, xs = np.nonzero(bordes_bin)
-    if xs.size < 10:
-        return None
-
-    pts = np.unique(
-        np.column_stack((np.round(xs * escala), np.round(ys * escala))).astype(np.int32),
-        axis=0,
-    )
-    px, py = pts[:, 0], pts[:, 1]
-    span = max(px.max() - px.min(), py.max() - py.min())
-    r_min = max(4, int(round(span * 0.25)))
-    r_max = max(r_min + 1, int(round(span * 0.60)))
-
-    thetas = np.linspace(0, 2 * np.pi, 72, endpoint=False)
-    cos_t, sin_t = np.cos(thetas), np.sin(thetas)
-
-    mejor_votos = -1
-    mejor_circulo = None
-
-    for r in range(r_min, r_max + 1):
-        offs = np.unique(
-            np.column_stack((np.round(r * cos_t), np.round(r * sin_t))).astype(np.int32),
-            axis=0,
-        )
-        cx_c = (px[:, None] - offs[None, :, 0]).ravel()
-        cy_c = (py[:, None] - offs[None, :, 1]).ravel()
-        valid = (cx_c >= 0) & (cx_c < nw) & (cy_c >= 0) & (cy_c < nh)
-
-        acc = np.zeros((nh, nw), dtype=np.int32)
-        np.add.at(acc, (cy_c[valid], cx_c[valid]), 1)
-
-        cy_m, cx_m = divmod(int(np.argmax(acc)), nw)
-        votos = int(acc[cy_m, cx_m])
-
-        if votos > mejor_votos:
-            mejor_votos = votos
-            mejor_circulo = (cx_m / escala, cy_m / escala, r / escala, votos)
-
-    return mejor_circulo
-
-
 def dibujarElipse(imagen, elipse, color, grosor=-1):
     if elipse is None:
         return
@@ -244,27 +196,13 @@ def dibujarElipse(imagen, elipse, color, grosor=-1):
     cv2.ellipse(imagen, (int(round(xc)), int(round(yc))), (max(1, int(round(a))), max(1, int(round(b)))), angulo, 0, 360, color, grosor)
 
 
-def dibujarCirculo(imagen, circulo, color, grosor=-1):
-    if circulo is None:
-        return
-    xc, yc, r, _ = circulo
-    cv2.circle(imagen, (int(round(xc)), int(round(yc))), max(1, int(round(r))), color, grosor)
-
-
 def ajustarHough(cierre_r, cierre_g):
-    """Extrae bordes binarios y ajusta círculos y elipses de Hough para disco y copa."""
+    """Extrae bordes binarios y ajusta elipses de Hough para disco y copa."""
     bordes_r = extraerBordesBinarios(cierre_r)
     bordes_g = extraerBordesBinarios(cierre_g)
 
-    circ_disco = houghCirculo(bordes_r)
-    circ_copa = houghCirculo(bordes_g)
     elip_disco = houghElipse(bordes_r)
     elip_copa = houghElipse(bordes_g)
-
-    mascara_circ_r = np.zeros_like(cierre_r, dtype=np.uint8)
-    mascara_circ_g = np.zeros_like(cierre_g, dtype=np.uint8)
-    dibujarCirculo(mascara_circ_r, circ_disco, 1, grosor=-1)
-    dibujarCirculo(mascara_circ_g, circ_copa, 1, grosor=-1)
 
     mascara_elip_r = np.zeros_like(cierre_r, dtype=np.uint8)
     mascara_elip_g = np.zeros_like(cierre_g, dtype=np.uint8)
@@ -273,9 +211,7 @@ def ajustarHough(cierre_r, cierre_g):
 
     return {
         "bordes_r": bordes_r, "bordes_g": bordes_g,
-        "circulo_disco": circ_disco, "circulo_copa": circ_copa,
         "elipse_disco": elip_disco, "elipse_copa": elip_copa,
-        "mascara_circ_r": mascara_circ_r, "mascara_circ_g": mascara_circ_g,
         "mascara_elip_r": mascara_elip_r, "mascara_elip_g": mascara_elip_g,
     }
 
@@ -395,16 +331,9 @@ def crearFiguras(img_rgb, loc, otsu, hough, sigma_gauss=SIGMA_GAUSS):
         ax.set_title(titulo)
     finalizarFigura(fig4, axes4)
 
-    # --- Ventana 5: Comparación final Hough Círculos (fila 1) y Elipses (fila 2) vs GT ---
+    # --- Ventana 5: Comparación final Hough Elipses vs GT ---
     roi_gt_vis = combinarMascarasVis(loc["roi_gt_disco"], loc["roi_gt_copa"])
-    circ_vis = combinarMascarasVis(hough["mascara_circ_r"], hough["mascara_circ_g"])
     elip_vis = combinarMascarasVis(hough["mascara_elip_r"], hough["mascara_elip_g"])
-
-    comp_circ = roi_rgb.copy()
-    cv2.drawContours(comp_circ, contornos_gt_disco, -1, (255, 0, 255), 3)
-    cv2.drawContours(comp_circ, contornos_gt_copa, -1, (0, 255, 0), 3)
-    dibujarCirculo(comp_circ, hough["circulo_disco"], (255, 255, 0), grosor=3)
-    dibujarCirculo(comp_circ, hough["circulo_copa"], (0, 255, 255), grosor=3)
 
     comp_elip = roi_rgb.copy()
     cv2.drawContours(comp_elip, contornos_gt_disco, -1, (255, 0, 255), 3)
@@ -412,23 +341,14 @@ def crearFiguras(img_rgb, loc, otsu, hough, sigma_gauss=SIGMA_GAUSS):
     dibujarElipse(comp_elip, hough["elipse_disco"], (255, 255, 0), grosor=3)
     dibujarElipse(comp_elip, hough["elipse_copa"], (0, 255, 255), grosor=3)
 
-    fig5, axes5 = plt.subplots(2, 3, figsize=(18, 11), num="Hough Círculos y Elipses vs Ground Truth (ROI)")
-    a5 = axes5.ravel()
-    a5[0].imshow(roi_gt_vis, cmap="gray", vmin=0, vmax=255)
-    a5[0].set_title("Ground Truth (Disco gris, Copa blanca)")
-    a5[1].imshow(circ_vis, cmap="gray", vmin=0, vmax=255)
-    a5[1].set_title("Hough Círculos (Disco gris, Copa blanca)")
-    a5[2].imshow(comp_circ)
-    a5[2].set_title("Comparación de bordes: Hough Círculos vs GT")
-    anadirLeyenda(a5[2], "Hough Círculo Disco", "Hough Círculo Copa")
-
-    a5[3].imshow(roi_gt_vis, cmap="gray", vmin=0, vmax=255)
-    a5[3].set_title("Ground Truth (Disco gris, Copa blanca)")
-    a5[4].imshow(elip_vis, cmap="gray", vmin=0, vmax=255)
-    a5[4].set_title("Hough Elipses (Disco gris, Copa blanca)")
-    a5[5].imshow(comp_elip)
-    a5[5].set_title("Comparación de bordes: Hough Elipses vs GT")
-    anadirLeyenda(a5[5], "Hough Elipse Disco", "Hough Elipse Copa")
+    fig5, axes5 = plt.subplots(1, 3, figsize=(18, 6), num="Hough Elipses vs Ground Truth (ROI)")
+    axes5[0].imshow(roi_gt_vis, cmap="gray", vmin=0, vmax=255)
+    axes5[0].set_title("Ground Truth (Disco gris, Copa blanca)")
+    axes5[1].imshow(elip_vis, cmap="gray", vmin=0, vmax=255)
+    axes5[1].set_title("Hough Elipses (Disco gris, Copa blanca)")
+    axes5[2].imshow(comp_elip)
+    axes5[2].set_title("Comparación de bordes: Hough Elipses vs GT")
+    anadirLeyenda(axes5[2], "Hough Elipse Disco", "Hough Elipse Copa")
     finalizarFigura(fig5, axes5)
 
     return {
@@ -450,9 +370,6 @@ def imprimirResumen(loc, otsu, hough):
     print(f"Otsu Canal R (Disco, R>10)    -> Umbral: {otsu['umbral_r']:.0f}")
     print(f"Otsu Canal G (Copa, en disco) -> Umbral: {otsu['umbral_g']:.0f}")
 
-    for nombre, circ in [("Disco", hough["circulo_disco"]), ("Copa ", hough["circulo_copa"])]:
-        if circ is not None:
-            print(f"Hough Círculo {nombre} -> centro=({circ[0]:.1f}, {circ[1]:.1f}), r={circ[2]:.1f}, votos={circ[3]}")
     for nombre, elip in [("Disco", hough["elipse_disco"]), ("Copa ", hough["elipse_copa"])]:
         if elip is not None:
             print(f"Hough Elipse  {nombre} -> centro=({elip[0]:.1f}, {elip[1]:.1f}), a={elip[2]:.1f}, b={elip[3]:.1f}, ang={elip[4]:.1f}°, votos={elip[5]}")
@@ -468,7 +385,7 @@ def main():
     # 3. Paso 2: Segmentación Otsu en 2 etapas dentro de la ROI
     otsu = segmentarOtsuDosEtapas(loc["roi_r"], loc["roi_g"], TAM_CIERRE)
 
-    # 4. Paso 3: Bordes binarios + Transformada de Hough (círculos y elipses)
+    # 4. Paso 3: Bordes binarios + Transformada de Hough (elipses)
     hough = ajustarHough(otsu["cierre_r"], otsu["cierre_g"])
 
     # 5. Mostrar resumen por consola y construir figuras
@@ -479,15 +396,13 @@ def main():
     guardarEjecucion(figuras, params={
         "imagen": nombre_img,
         "metodo_tag": METODO_TAG,
-        "metodo": "Otsu 2 etapas en ROI + Hough Círculos y Elipses sobre bordes binarios",
+        "metodo": "Otsu 2 etapas en ROI + Hough Elipses sobre bordes binarios",
         "sigma_gauss": SIGMA_GAUSS,
         "umbral_otsu_r": otsu["umbral_r"],
         "umbral_otsu_g": otsu["umbral_g"],
         "cierre": TAM_CIERRE,
         "roi": TAM_ROI,
         "centroide": loc["centro"],
-        "circulo_disco": tuple(round(v, 1) for v in hough["circulo_disco"]) if hough["circulo_disco"] else None,
-        "circulo_copa": tuple(round(v, 1) for v in hough["circulo_copa"]) if hough["circulo_copa"] else None,
         "elipse_disco": tuple(round(v, 1) for v in hough["elipse_disco"]) if hough["elipse_disco"] else None,
         "elipse_copa": tuple(round(v, 1) for v in hough["elipse_copa"]) if hough["elipse_copa"] else None,
     })
