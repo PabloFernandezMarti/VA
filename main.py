@@ -15,7 +15,7 @@ from metricas import (
 # ==============================================================================
 # CONFIGURACIÓN GENERAL
 # ==============================================================================
-RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0004.jpg"
+RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/n0013.jpg"
 CARPETA_MASKS = "./VA_P2_Public_Dataset/Masks"
 CARPETA_SALIDA = "ejecuciones"
 METODO_TAG = "otsu2_open_close_mirror_hough"
