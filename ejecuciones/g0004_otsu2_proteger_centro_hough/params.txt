@@ -1,0 +1,42 @@
+imagen: g0004
+metodo_tag: otsu2_proteger_centro_hough
+metodo: Otsu 2 etapas + apertura + clear_border + cierre + Hough Elipses (auto mitad limpia, mirror test)
+mirror_horizontal: False
+lado_guia: derecha
+sigma_gauss: 50
+umbral_otsu_r: 142.0
+umbral_otsu_g: 138.0
+apertura: 15
+cierre: 50
+roi: 600
+tolerancia_frontera_px: 5.0
+centroide: (364, 943)
+error_centroide_px: 22.66
+cobertura_disco_roi: 1.0
+elipse_disco: None
+elipse_copa: (296.7, 300.0, 67.4, 55.0, -81.5, 37.0)
+otsu_disco_dice: 0.356
+otsu_disco_assd_px: 112.03
+otsu_disco_hd95_px: 284.53
+otsu_disco_hd_px: 313.67
+otsu_disco_bf_score: 0.0354
+otsu_copa_dice: 0.6759
+otsu_copa_assd_px: 23.3
+otsu_copa_hd95_px: 41.76
+otsu_copa_hd_px: 45.54
+otsu_copa_bf_score: 0.0
+otsu_cdr_pred: 0.2267
+otsu_cdr_abs_error: 0.4413
+hough_disco_dice: 0.0
+hough_disco_assd_px: None
+hough_disco_hd95_px: None
+hough_disco_hd_px: None
+hough_disco_bf_score: 0.0
+hough_copa_dice: 0.682
+hough_copa_assd_px: 23.23
+hough_copa_hd95_px: 40.02
+hough_copa_hd_px: 41.05
+hough_copa_bf_score: 0.0
+hough_cdr_pred: None
+hough_cdr_gt: 0.668
+hough_cdr_abs_error: None

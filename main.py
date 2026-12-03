@@ -3,7 +3,6 @@ import cv2
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
-from skimage.segmentation import clear_border
 
 from metricas import (
     evaluarLocalizacion,
@@ -15,10 +14,10 @@ from metricas import (
 # ==============================================================================
 # CONFIGURACIÓN GENERAL
 # ==============================================================================
-RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/n0013.jpg"
+RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0004.jpg"
 CARPETA_MASKS = "./VA_P2_Public_Dataset/Masks"
 CARPETA_SALIDA = "ejecuciones"
-METODO_TAG = "otsu2_open_close_mirror_hough"
+METODO_TAG = "otsu2_proteger_centro_hough"
 
 MIRROR_HORIZONTAL = False  # Simula un ojo reflejado (disco en el lado opuesto)
 SIGMA_GAUSS = 50
@@ -97,6 +96,7 @@ def localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, sigma_gauss=SIGMA_GAUSS, t
         "roi_g": g[y1:y2, x1:x2],
         "roi_gt_disco": gt_disco[y1:y2, x1:x2],
         "roi_gt_copa": gt_copa[y1:y2, x1:x2],
+        "centro_roi": (cx - x1, cy - y1),
     }
 
 
@@ -111,27 +111,55 @@ def calcularUmbralOtsu(imagen, mascara_valida):
     return float(umbral)
 
 
-def limpiarBordes(mascara_bin):
-    """Elimina componentes conexas pegadas al borde de la ROI (con seguro si queda vacía)."""
-    limpia = clear_border(mascara_bin).astype(np.uint8)
+def limpiarBordes(mascara_bin, centro_roi=None):
+    """
+    Elimina las componentes conexas pegadas a los 4 bordes de la ROI,
+    PERO protege siempre la componente que contiene centro_roi (o la más cercana
+    si justo ese píxel cae en un hueco) para no borrar nunca el disco/copa.
+    """
+    num_labels, labels = cv2.connectedComponents(mascara_bin)
+    if num_labels <= 1:
+        return mascara_bin
+
+    # Identificar la componente principal asociada al centro de la ROI
+    lbl_protegida = 0
+    if centro_roi is not None:
+        rx, ry = int(centro_roi[0]), int(centro_roi[1])
+        if 0 <= ry < labels.shape[0] and 0 <= rx < labels.shape[1]:
+            lbl_protegida = int(labels[ry, rx])
+        if lbl_protegida == 0:
+            ys, xs = np.nonzero(labels)
+            if xs.size > 0:
+                idx = int(np.argmin((xs - rx) ** 2 + (ys - ry) ** 2))
+                lbl_protegida = int(labels[ys[idx], xs[idx]])
+
+    en_borde = np.unique(np.concatenate([
+        labels[0, :], labels[-1, :], labels[:, 0], labels[:, -1],
+    ]))
+
+    limpia = mascara_bin.copy()
+    for lbl in en_borde:
+        if lbl != 0 and lbl != lbl_protegida:
+            limpia[labels == lbl] = 0
+
     return limpia if np.any(limpia) else mascara_bin
 
 
-def segmentarOtsuDosEtapas(roi_r, roi_g, tam_apertura=TAM_APERTURA, tam_cierre=TAM_CIERRE):
+def segmentarOtsuDosEtapas(roi_r, roi_g, tam_apertura=TAM_APERTURA, tam_cierre=TAM_CIERRE, centro_roi=None):
     kernel_apertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tam_apertura, tam_apertura))
     kernel_cierre = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tam_cierre, tam_cierre))
 
-    # Etapa 1: Otsu en canal R (ignorando borde negro R <= 10) + apertura + limpiar bordes + cierre -> Disco.
+    # Etapa 1: Otsu en canal R (ignorando borde negro R <= 10) + apertura + limpiar bordes (protegiendo centro) + cierre -> Disco.
     umbral_r = calcularUmbralOtsu(roi_r, roi_r > 10)
     mascara_r = (roi_r > umbral_r).astype(np.uint8)
-    apertura_r = limpiarBordes(cv2.morphologyEx(mascara_r, cv2.MORPH_OPEN, kernel_apertura))
+    apertura_r = limpiarBordes(cv2.morphologyEx(mascara_r, cv2.MORPH_OPEN, kernel_apertura), centro_roi=centro_roi)
     cierre_r = cv2.morphologyEx(apertura_r, cv2.MORPH_CLOSE, kernel_cierre)
 
-    # Etapa 2: Otsu en canal G restringido al disco + apertura + limpiar bordes + cierre -> Copa.
+    # Etapa 2: Otsu en canal G restringido al disco + apertura + limpiar bordes (protegiendo centro) + cierre -> Copa.
     roi_g_disco = roi_g * cierre_r
     umbral_g = calcularUmbralOtsu(roi_g, cierre_r == 1)
     mascara_g = ((roi_g > umbral_g) & (cierre_r == 1)).astype(np.uint8)
-    apertura_g = limpiarBordes(cv2.morphologyEx(mascara_g, cv2.MORPH_OPEN, kernel_apertura))
+    apertura_g = limpiarBordes(cv2.morphologyEx(mascara_g, cv2.MORPH_OPEN, kernel_apertura), centro_roi=centro_roi)
     cierre_g = cv2.morphologyEx(apertura_g, cv2.MORPH_CLOSE, kernel_cierre)
 
     return {
@@ -536,8 +564,8 @@ def main():
     # 2. Paso 1: Localizar disco y recortar ROI
     loc = localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, SIGMA_GAUSS, TAM_ROI)
 
-    # 3. Paso 2: Segmentación Otsu en 2 etapas dentro de la ROI (apertura + cierre)
-    otsu = segmentarOtsuDosEtapas(loc["roi_r"], loc["roi_g"], TAM_APERTURA, TAM_CIERRE)
+    # 3. Paso 2: Segmentación Otsu en 2 etapas dentro de la ROI (apertura + limpiar bordes protegiendo centro + cierre)
+    otsu = segmentarOtsuDosEtapas(loc["roi_r"], loc["roi_g"], TAM_APERTURA, TAM_CIERRE, centro_roi=loc["centro_roi"])
 
     # 4. Paso 3: Bordes binarios + guía en la mitad limpia + Transformada de Hough (elipses)
     usar_mitad_derecha = loc["centro"][0] < (img_rgb.shape[1] // 2)
