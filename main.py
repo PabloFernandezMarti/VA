@@ -3,6 +3,7 @@ import cv2
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+#from skimage.transform import hough_ellipse
 
 from metricas import (
     evaluarLocalizacion,
@@ -263,7 +264,7 @@ def bordesGuiaMitadLimpia(bordes_bin, mascara_bin, usar_mitad_derecha=True):
 
     return bordes_mitad, bordes_guia, x_corte
 
-'''
+
 def houghElipse(bordes_bin, escala=0.15, min_ratio=0.6, paso_b=1.5):
     """
     Transformada de Hough para elipses (Xie & Ji, 2002) sobre bordes binarios.
@@ -326,19 +327,66 @@ def houghElipse(bordes_bin, escala=0.15, min_ratio=0.6, paso_b=1.5):
                 )
 
     return mejor_elipse
+
+
 '''
-    
-def ajustarElipseMinCuadrados(bordes_bin):
-    """Ajusta una elipse con cv2.fitEllipse y devuelve (xc, yc, a, b, angulo, n_puntos)."""
-    ys, xs = np.nonzero(bordes_bin)
-    if xs.size < 5:
+def ajustarHoughSkimage(bordes_bin, escala=0.15, accuracy=1.5, threshold=8, min_ratio=0.6):
+    """
+    Transformada de Hough para elipses de scikit-image (Xie & Ji, 2002) sobre bordes binarios.
+    Proyecta todos los píxeles de borde a una rejilla reducida (sin perder píxeles del contorno
+    de 1 px) y filtra elipses degeneradas (min_ratio), devolviendo
+    (xc, yc, a, b, angulo_grados_cv2, votos) en coordenadas originales.
+    """
+    ys_orig, xs_orig = np.nonzero(bordes_bin)
+    if xs_orig.size < 10:
         return None
-    pts = np.column_stack((xs, ys)).astype(np.float32)
-    try:
-        (xc, yc), (w_e, h_e), angulo = cv2.fitEllipse(pts)
-        return (float(xc), float(yc), float(w_e / 2.0), float(h_e / 2.0), float(angulo), int(xs.size))
-    except cv2.error:
+
+    h, w = bordes_bin.shape
+    w_s, h_s = max(1, int(round(w * escala))), max(1, int(round(h * escala)))
+    bordes_s = np.zeros((h_s, w_s), dtype=bool)
+    xs_s = np.clip(np.round(xs_orig * escala).astype(int), 0, w_s - 1)
+    ys_s = np.clip(np.round(ys_orig * escala).astype(int), 0, h_s - 1)
+    bordes_s[ys_s, xs_s] = True
+
+    ys, xs = np.nonzero(bordes_s)
+    if xs.size < 10:
         return None
+
+    span = max(xs.max() - xs.min(), ys.max() - ys.min())
+    min_size = max(4, int(round(span * 0.25)))
+    max_size = max(min_size + 1, int(round(span * 0.60)))
+
+    res = hough_ellipse(
+        bordes_s, accuracy=accuracy, threshold=threshold,
+        min_size=min_size, max_size=max_size,
+    )
+    if res.size == 0 and threshold > 4:
+        res = hough_ellipse(
+            bordes_s, accuracy=accuracy, threshold=4,
+            min_size=min_size, max_size=max_size,
+        )
+    if res.size == 0:
+        return None
+
+    # Descartar elipses degeneradas (ej. un semieje ~0 que forma una recta)
+    a_arr = res["a"]
+    b_arr = res["b"]
+    eje_max = np.maximum(a_arr, b_arr)
+    eje_min = np.minimum(a_arr, b_arr)
+    validas = (eje_max > 0) & (eje_min >= min_ratio * eje_max)
+    res_val = res[validas] if np.any(validas) else res
+
+    res_val.sort(order="accumulator")
+    best = res_val[-1]
+
+    # Escalar de vuelta a coordenadas originales y pasar de convención skimage (fila, col) a cv2.ellipse (x, y)
+    xc = float(best["xc"]) / escala
+    yc = float(best["yc"]) / escala
+    a = float(best["a"]) / escala
+    b = float(best["b"]) / escala
+    angulo_cv2 = float(np.degrees(best["orientation"]) - 90.0)
+    return (xc, yc, a, b, angulo_cv2, int(best["accumulator"]))
+'''
 
 def dibujarElipse(imagen, elipse, color, grosor=-1):
     if elipse is None:
@@ -355,11 +403,11 @@ def ajustarHough(cierre_r, cierre_g, usar_mitad_derecha=True):
     bordes_r_mitad, bordes_r_guia, x_corte_r = bordesGuiaMitadLimpia(bordes_r, cierre_r, usar_mitad_derecha)
     bordes_g_mitad, bordes_g_guia, x_corte_g = bordesGuiaMitadLimpia(bordes_g, cierre_g, usar_mitad_derecha)
 
-    #elip_disco = houghElipse(bordes_r_guia)
-    #elip_copa = houghElipse(bordes_g_guia)
+    elip_disco = houghElipse(bordes_r_guia)
+    elip_copa = houghElipse(bordes_g_guia)
 
-    elip_disco = ajustarElipseMinCuadrados(bordes_r_guia)
-    elip_copa = ajustarElipseMinCuadrados(bordes_g_guia)
+    #elip_disco = ajustarHoughSkimage(bordes_r_guia)
+    #elip_copa = ajustarHoughSkimage(bordes_g_guia)
 
     mascara_elip_r = np.zeros_like(cierre_r, dtype=np.uint8)
     mascara_elip_g = np.zeros_like(cierre_g, dtype=np.uint8)
