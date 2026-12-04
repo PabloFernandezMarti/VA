@@ -125,6 +125,19 @@ Al evaluar la versión anterior sobre las 40 imágenes de `dev` aparecieron **3 
   - **Por qué se mantiene `limpiarBordes` *antes* del cierre:** evita que manchas pegadas al borde queden cerca del disco y el cierre de `50×50` las suelde formando una sola componente inseparable.
 - **Resultado:** rescata de golpe los fallos de Hough (`g0029: +0.282`, `n0148: +0.283`, `n0293: +0.255`) y sube el **Dice medio de Disco en Hough a `0.860` (mediana `0.893`)** con `HD95 = 38.9 px` y **0 fallos totales**. *(Nota: en la copa afectó solo a `g0008` y `g0023`, bajando ligeramente en `g0023` por un vaso que divide la copa en dos trozos.)*
 
+### 6.4. Corrección del sesgo temporal en la copa y refactorización modular (`main_borrador.py`)
+- **Problema diagnosticado en `dev`:** al analizar las segmentaciones de la copa frente al *ground truth*, se detectó un desplazamiento sistemático hacia el centro del ojo (lado temporal) de **`+40.8 px`** en Otsu y **`+39.9 px`** en Hough (`+51.8 px` en normales y `+28.0 px` en glaucoma), cuando en el *ground truth* la copa está casi centrada respecto al disco (`+8.9 ± 10.2 px`). Este sesgo tenía tres causas combinadas:
+  1. **Gradiente de intensidad dentro del disco:** en las `40/40` imágenes de `dev`, la mitad temporal del disco es mucho más brillante que la nasal en `G` (`+38.4` niveles en el *rim* y `+67.1` en la copa), por iluminación, oclusión vascular y menor grosor del *rim* temporal.
+  2. **Vasos oscuros antes de Otsu:** al aplicar Otsu binario sobre `roi_g` sin filtrar vasos, las venas oscuras del lado nasal tiran hacia abajo del umbral (dejando entrar el *rim* temporal brillante como copa) y recortan el borde nasal (que el cierre binario posterior no puede recuperar).
+  3. **Reflejo simétrico sobre un centroide ya sesgado:** `bordesGuiaMitadLimpia` calculaba `x_corte_g` sobre `cierre_g` ya desplazado y reflejaba la mitad temporal, consolidando el desplazamiento en la elipse de Hough.
+- **Solución implementada en el borrador (`main_borrador.py`, con parámetros configurables):**
+  1. **Canal base `GB` (`(G + B) / 2`, `CANAL_COPA`):** configurable entre `G`, `B` y `GB`. El *rim* naranja absorbe el canal azul mientras que la palidez blanquecina de la copa lo refleja, reduciendo la confusión con el *rim* temporal.
+  2. **Cierre morfológico en escala de grises antes de Otsu (`TAM_CIERRE_VASOS = 25`):** rellena las venas oscuras con el brillo del tejido vecino *antes* de calcular el umbral de Otsu.
+  3. **Sustracción del plano/rampa lineal dentro del disco (`QUITAR_RAMPA_COPA = True`):** ajusta por mínimos cuadrados un plano $a(x - x_c) + b(y - y_c) + c$ sobre los píxeles del disco y resta la componente inclinada $a(x - x_c) + b(y - y_c)$, igualando el brillo base entre el lado izquierdo y el derecho antes de umbralizar.
+  4. **Contorno completo sin espejo en la copa (`ESPEJO_COPA = False`):** se mantiene `bordesGuiaMitadLimpia` para el disco, pero `houghElipse` ajusta la copa directamente sobre su contorno completo ya limpio.
+- **Refactorización modular y ampliación de figuras:** el borrador se dividió en tres módulos —`main_borrador.py` (configuración y flujo principal), `auxiliares_borrador.py` (preprocesado, Otsu, morfología y Hough) y `visualizacion_borrador.py` (las 6 figuras con todos los pasos intermedios: los 3 canales RGB y mapa de localización en la Fig. 1, cada etapa morfológica del disco en la Fig. 2, preprocesado anti-sesgo de la copa con el plano ajustado y su pendiente en la Fig. 3, y bordes completos antes de Hough en la Fig. 4).
+- **Resultado sobre `dev` (`40` imágenes, guardado en `ejecuciones_borrador/`):** el sesgo horizontal de la copa en Hough se reduce casi a la mitad (**`+39.9 px → +21.7 px`**, mediana `+41.5 → +23.5 px`; glaucoma `+14.1 px`, normales `+29.2 px`), el **Dice medio de Copa en Hough sube a `0.658` (mediana `0.662`)** (`Glaucoma: 0.686 / med 0.706`; `Normales: 0.630 / med 0.637`) y el **CDR MAE baja a `0.0872` en Hough (`0.0682` en Otsu)**, manteniendo intacto el rendimiento del disco (`0.860`, mediana `0.893`).
+
 ---
 
 ## 7. Evolución cuantitativa sobre `dev` (40 imágenes)
@@ -134,17 +147,20 @@ Al evaluar la versión anterior sobre las 40 imágenes de `dev` aparecieron **3 
 | Base: Otsu 2 etapas + `clear_border` + Hough | `0.768` (`0.852`) | `0.767` (`0.853`) | — | `0.535` (`0.588`) | `0.3057` (`0.1148`) | 4 disco / 4 copa |
 | + `limpiarBordes` protegiendo `centro_roi` | `0.818` (`0.852`) | `0.774` (`0.853`) | `32.5` / `66.1 px` | `0.595` (`0.603`) | `0.2917` (`0.1100`) | 3 disco / 0 copa |
 | + Corrección iluminación **White Top-Hat** *(alt.)* | `0.843` (`0.853`) | `0.839` (`0.854`) | `23.0` / `48.6 px` | `0.596` (`0.584`) | `0.1234` (`0.1139`) | **0** |
-| + Corrección iluminación **Gauss FOV** (`σ=150`) | `0.855` (`0.874`) | `0.837` (`0.873`) | `24.1` / `51.8 px` | **`0.603`** (`0.601`) | `0.1211` (`0.1201`) | **0** |
-| **Actual (`main.py`): + `componentePrincipal`** | **`0.858` (`0.883`)** | **`0.860` (`0.893`)** | **`19.6` / `38.9 px`** | `0.599` (`0.601`) | **`0.1193` (`0.1149`)** | **0** |
+| + Corrección iluminación **Gauss FOV** (`σ=150`) | `0.855` (`0.874`) | `0.837` (`0.873`) | `24.1` / `51.8 px` | `0.603` (`0.601`) | `0.1211` (`0.1201`) | **0** |
+| `main.py`: + `componentePrincipal` | `0.858` (`0.883`) | `0.860` (`0.893`) | `19.6` / `38.9 px` | `0.599` (`0.601`) | `0.1193` (`0.1149`) | **0** |
+| **Borrador (`main_borrador.py`): copa `GB` + sin vasos + sin rampa + sin espejo** | **`0.858` (`0.883`)** | **`0.860` (`0.893`)** | **`19.6` / `38.9 px`** | **`0.658` (`0.662`)** | **`0.0872` (`0.0828`)** | **0** |
 
 ---
 
 ## 8. Seguimiento de pruebas y próximos pasos
 
-- **Registro de ejecuciones:** cada ejecución de `main.py` guarda automáticamente en `ejecuciones/<imagen>_<metodo_tag>/` las **6 figuras** generadas (original + corrección Gauss FOV y localización de ROI, máscaras Otsu + apertura/`limpiarBordes` + cierres, comparación Otsu vs. *ground truth*, mitad limpia guía con elipses de Hough, comparación final de Hough Elipses frente al *ground truth*, y mapa de error en fronteras) junto con `params.txt`.
+- **Registro de ejecuciones:**
+  - `main.py` guarda cada ejecución individual en `ejecuciones/<imagen>_<metodo_tag>/` con las 6 figuras y `params.txt`.
+  - La ejecución completa sobre las 40 imágenes de `dev` con el borrador refactorizado (`main_borrador.py` + `auxiliares_borrador.py` + `visualizacion_borrador.py`) está guardada en `ejecuciones_borrador/` (6 figuras ampliadas + `params.txt` por imagen y resumen cuantitativo en `ejecuciones_borrador/metricas_dev_borrador_copa_sin_sesgo.csv`).
 - **Pendiente de abordar:**
-  - Sincronizar la llamada a `segmentarOtsuDosEtapas` en `evaluar.py` (pasar `centro_roi` y `roi_fov`) para generar el CSV actualizado de `dev`.
-  - Mejorar la segmentación de la **copa** en ojos normales (`n0196`, `n0074`, `n0142`, `n0223`, `n0345`), donde el disco ya supera `0.90` pero la copa sigue siendo el principal cuello de botella del CDR.
+  - Revisar visualmente los resultados de `ejecuciones_borrador/` en `dev` (en especial los casos más difíciles en copa: `n0349`, `n0223`, `n0230`, `n0196`, `n0074`, `g0014`, `g0001`) y valorar si incorporar además un *prior* espacial suave centrado en el disco.
+  - Una vez validado el borrador, consolidar la versión modular definitiva y actualizar `evaluar.py`.
   - Revisar casos puntuales donde la corrección de iluminación deja Otsu ligeramente conservador en disco (`g0004`, `g0017`, `g0034`).
   - Una vez congelado el pipeline en `dev`, ejecutar una única evaluación final sobre `test` (`split.json`) y posteriormente sobre el conjunto privado de 24 imágenes.
 

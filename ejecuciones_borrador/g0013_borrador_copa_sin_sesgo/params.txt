@@ -1,0 +1,47 @@
+imagen: g0013
+metodo_tag: borrador_copa_sin_sesgo
+metodo: Gauss FOV (R) + Otsu Disco + Preprocesado Copa (canal/sin vasos/sin rampa) + Otsu Copa + Hough Elipses
+mirror_horizontal: False
+lado_guia: derecha
+canal_copa: GB
+tam_cierre_vasos: 25
+quitar_rampa_copa: True
+espejo_copa: False
+sigma_gauss: 50
+sigma_fondo: 150
+umbral_otsu_r: 166.0
+umbral_otsu_g: 120.0
+apertura: 15
+cierre: 50
+roi: 600
+tolerancia_frontera_px: 5.0
+centroide: (275, 995)
+error_centroide_px: 14.6
+cobertura_disco_roi: 1.0
+elipse_disco: (273.3, 290.0, 121.3, 105.0, 74.1, 38.0)
+elipse_copa: (270.0, 300.0, 78.7, 75.0, 36.4, 35.0)
+otsu_disco_dice: 0.8186
+otsu_disco_assd_px: 21.35
+otsu_disco_hd95_px: 42.95
+otsu_disco_hd_px: 47.17
+otsu_disco_bf_score: 0.0281
+otsu_copa_dice: 0.8133
+otsu_copa_assd_px: 13.55
+otsu_copa_hd95_px: 44.13
+otsu_copa_hd_px: 55.01
+otsu_copa_bf_score: 0.2974
+otsu_cdr_pred: 0.5742
+otsu_cdr_abs_error: 0.0043
+hough_disco_dice: 0.8099
+hough_disco_assd_px: 23.38
+hough_disco_hd95_px: 54.92
+hough_disco_hd_px: 57.01
+hough_disco_bf_score: 0.0581
+hough_copa_dice: 0.8191
+hough_copa_assd_px: 13.63
+hough_copa_hd95_px: 26.46
+hough_copa_hd_px: 28.3
+hough_copa_bf_score: 0.1038
+hough_cdr_pred: 0.6349
+hough_cdr_gt: 0.5699
+hough_cdr_abs_error: 0.065
