@@ -83,13 +83,70 @@ Sobre la base de Otsu en 2 etapas y Hough para elipses, incorporamos tres refina
 
 ---
 
-## 5. Seguimiento de pruebas y próximos pasos
+## 5. Evaluación cuantitativa y validación de fronteras (`metricas.py` y `evaluar.py`)
 
-- **Registro de ejecuciones:** cada ejecución de `main.py` guarda automáticamente en `ejecuciones/<imagen>_<metodo_tag>/` las cinco figuras generadas (canales y localización de ROI, máscaras Otsu + apertura/`clear_border` + cierres, comparación Otsu vs. *ground truth*, mitad limpia guía con elipses de Hough, y comparación final de Hough Elipses frente al *ground truth*) junto con `params.txt`.
+Para abordar los **Objetivos 3 y 4** de forma rigurosa y evitar sobreajustar sobre las imágenes de evaluación final, dividimos el dataset público (50 imágenes: 25 normales y 25 con glaucoma) de manera estratificada 80/20 en `VA_P2_Public_Dataset/split.json`:
+- **`dev` (40 imágenes):** 20 normales + 20 glaucoma, usado exclusivamente para diagnóstico, desarrollo y comparativas.
+- **`test` (10 imágenes):** 5 normales + 5 glaucoma, reservado **intocable** hasta congelar el método final.
+
+Se implementaron dos módulos dedicados:
+- **`metricas.py`:**
+  - *Localización:* error euclídeo de centroide y porcentaje del disco contenido en la ROI.
+  - *Solapamiento de región:* Dice, IoU, Precisión (sobresegmentación) y Sensibilidad (subsegmentación).
+  - *Error en frontera* (mediante transformada de distancia euclídea): **ASSD** (distancia simétrica media), **HD** (Hausdorff), **HD95** (percentil 95) y **BF-score** (tolerancia `5 px`).
+  - *Objetivo 3 (CDR):* cálculo del *Cup-to-Disc Ratio* vertical (`altura_copa / altura_disco`) y su error absoluto frente al *ground truth*.
+- **`evaluar.py`:** ejecuta el pipeline completo sobre `dev` (o `test`), imprime tablas resumen y los 5 peores casos por ASSD, y exporta los resultados por imagen a CSV en `ejecuciones/`.
+- **6ª figura en `main.py` (`6_validacion_fronteras.png`):** mapa de error por píxel en la frontera predicha (Otsu vs. Hough, disco y copa) respecto al contorno *ground truth*.
+
+---
+
+## 6. Diagnóstico sobre `dev` y mejoras incorporadas
+
+Al evaluar la versión anterior sobre las 40 imágenes de `dev` aparecieron **3 fuentes claras de fallo** que se analizaron y corrigieron paso a paso:
+
+### 6.1. Protección del centro de la ROI en `limpiarBordes`
+- **Problema:** cuando una zona brillante de retina unía el disco óptico con algún borde de la ROI (`n0293`, `g0021`, `n0205`), `clear_border` borraba el disco completo. Si además sobrevivía una mota pequeña aislada dentro de la ROI, la condición de respaldo `if np.any(limpia)` no saltaba y el disco acababa reducido a ruido (`Dice = 0.000`).
+- **Solución adoptada:** sustituimos `clear_border` por una función propia con `cv2.connectedComponents` que elimina las componentes pegadas a los 4 bordes **protegiendo siempre la componente que contiene `centro_roi`** (o la más cercana si justo ese píxel cae en un hueco). Esto eliminó los borrados totales en Otsu (`Disco Otsu Dice: 0.768 → 0.818`).
+
+### 6.2. Corrección de iluminación no uniforme en el canal `R` (Gauss FOV vs. White Top-Hat)
+- **Problema:** en retinografías con un gradiente de iluminación fuerte de izquierda a derecha (`g0004`, `n0205`, `n0148`, `g0021`, `n0013`), el histograma de `roi_r` se vuelve **trimodal** (retina oscura + retina clara + disco). Otsu binario acaba cortando entre retina oscura y retina clara, fusionando media retina con el disco y dejando todavía 3 fallos totales (`Dice = 0.000`) en Hough.
+- **Solución planteada:** estimar y sustraer el mapa de iluminación de fondo (baja frecuencia) sobre el **canal `R` completo** antes de recortar la ROI —excluyendo el fondo negro exterior para no crear halos artificiales en el borde del ojo— y mantener intactos `(G + R) / 2` para localización y `roi_g` original para la Etapa 2 (copa).
+- **Dos alternativas evaluadas sobre las 40 imágenes de `dev`:**
+  1. **Suavizado Gaussiano normalizado al FOV (`σ = 150`) — solución adoptada en `main.py`:**
+     $$\text{fondo} = \frac{\text{GaussianBlur}(R \cdot \text{fov},\, \sigma)}{\text{GaussianBlur}(\text{fov},\, \sigma)}, \qquad R_{\text{corr}} = \text{clip}(R - \text{fondo} + 128,\, 0,\, 255)$$
+     Al dividir por la Gaussiana de la máscara `fov` (`R > 10`), los píxeles negros exteriores no arrastran hacia abajo la estimación en el borde del ojo. Elimina los 3 ceros de Hough, dispara la precisión del disco (`0.884 → 0.976`) y consigue la mejor mediana de Disco (`0.874` Otsu / `0.873` Hough) y de Copa/CDR en Hough.
+  2. **White Top-Hat morfológico (`R - apertura(R, disco)`) — alternativa documentada para la memoria:**
+     Apertura circular de diámetro `420 px` (mayor que el disco más grande del dataset, `~373 px`), ejecutada a escala `1/4` por eficiencia y rellenando antes el exterior del FOV con la intensidad local más cercana de la retina (`distance_transform_edt` sobre el FOV ligeramente erosionado). Resulta muy rápida (`19 s` las 40 imágenes) y estable (menor desviación típica en Hough, `±0.093`, y menor erosión en discos grandes como `g0017`/`g0034`), con un `CDR MAE` en Otsu muy bajo (`0.100`, mediana `0.056`), aunque con mediana de Dice en disco ligeramente inferior (`0.854` vs. `0.873`).
+
+### 6.3. Filtrado a la componente conexa principal (`componentePrincipal`) tras el cierre
+- **Problema:** incluso tras `apertura + limpiarBordes`, en 8 de las 40 imágenes de `dev` (`g0029`, `n0293`, `n0148`, `g0034`, `n0230`, `n0013`, `g0021`, `g0001`) sobrevivían islotes blancos sueltos en el interior de la ROI que no tocaban ningún borde. Aunque fueran pequeños (`~500–8500 px`), sus bordes estiraban `span` y desplazaban `x_corte` en `houghElipse`, desplomando el Dice de Hough respecto a Otsu (por ejemplo, `g0029`: Otsu `0.841` → Hough `0.565`; `n0293`: Otsu `0.916` → Hough `0.672`; `n0148`: Otsu `0.791` → Hough `0.493`).
+- **Solución adoptada:** tras el cierre morfológico (`50×50`), etiquetamos con `cv2.connectedComponentsWithStats` y nos quedamos únicamente con la componente de mayor área.
+  - **Por qué *después* del cierre y no antes:** en imágenes como `g0007` o `n0138`, un vaso grueso parte el disco real en dos trozos tras la apertura; el cierre de `50×50` los reunifica en una sola componente antes de filtrar.
+  - **Por qué se mantiene `limpiarBordes` *antes* del cierre:** evita que manchas pegadas al borde queden cerca del disco y el cierre de `50×50` las suelde formando una sola componente inseparable.
+- **Resultado:** rescata de golpe los fallos de Hough (`g0029: +0.282`, `n0148: +0.283`, `n0293: +0.255`) y sube el **Dice medio de Disco en Hough a `0.860` (mediana `0.893`)** con `HD95 = 38.9 px` y **0 fallos totales**. *(Nota: en la copa afectó solo a `g0008` y `g0023`, bajando ligeramente en `g0023` por un vaso que divide la copa en dos trozos.)*
+
+---
+
+## 7. Evolución cuantitativa sobre `dev` (40 imágenes)
+
+| Versión del método (`dev`, 40 imágenes) | Disco Otsu Dice (`med`) | Disco Hough Dice (`med`) | Disco Hough ASSD / HD95 | Copa Hough Dice (`med`) | CDR MAE Hough (`med`) | Fallos (`Dice=0`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Base: Otsu 2 etapas + `clear_border` + Hough | `0.768` (`0.852`) | `0.767` (`0.853`) | — | `0.535` (`0.588`) | `0.3057` (`0.1148`) | 4 disco / 4 copa |
+| + `limpiarBordes` protegiendo `centro_roi` | `0.818` (`0.852`) | `0.774` (`0.853`) | `32.5` / `66.1 px` | `0.595` (`0.603`) | `0.2917` (`0.1100`) | 3 disco / 0 copa |
+| + Corrección iluminación **White Top-Hat** *(alt.)* | `0.843` (`0.853`) | `0.839` (`0.854`) | `23.0` / `48.6 px` | `0.596` (`0.584`) | `0.1234` (`0.1139`) | **0** |
+| + Corrección iluminación **Gauss FOV** (`σ=150`) | `0.855` (`0.874`) | `0.837` (`0.873`) | `24.1` / `51.8 px` | **`0.603`** (`0.601`) | `0.1211` (`0.1201`) | **0** |
+| **Actual (`main.py`): + `componentePrincipal`** | **`0.858` (`0.883`)** | **`0.860` (`0.893`)** | **`19.6` / `38.9 px`** | `0.599` (`0.601`) | **`0.1193` (`0.1149`)** | **0** |
+
+---
+
+## 8. Seguimiento de pruebas y próximos pasos
+
+- **Registro de ejecuciones:** cada ejecución de `main.py` guarda automáticamente en `ejecuciones/<imagen>_<metodo_tag>/` las **6 figuras** generadas (original + corrección Gauss FOV y localización de ROI, máscaras Otsu + apertura/`limpiarBordes` + cierres, comparación Otsu vs. *ground truth*, mitad limpia guía con elipses de Hough, comparación final de Hough Elipses frente al *ground truth*, y mapa de error en fronteras) junto con `params.txt`.
 - **Pendiente de abordar:**
-  - Evaluar cuantitativamente el pipeline completo actual sobre las 40 imágenes de desarrollo (`dev`) y comparar variantes.
-  - Implementar el cálculo del **CDR** (Objetivo 3) y las métricas cuantitativas frente al *ground truth* (Objetivo 4: localización, Dice/Precisión/Sensibilidad/distancia a fronteras de disco y copa, y MAE del CDR).
-  - Documentar las comparativas y preparar la evaluación final sobre `test` y el conjunto privado.
+  - Sincronizar la llamada a `segmentarOtsuDosEtapas` en `evaluar.py` (pasar `centro_roi` y `roi_fov`) para generar el CSV actualizado de `dev`.
+  - Mejorar la segmentación de la **copa** en ojos normales (`n0196`, `n0074`, `n0142`, `n0223`, `n0345`), donde el disco ya supera `0.90` pero la copa sigue siendo el principal cuello de botella del CDR.
+  - Revisar casos puntuales donde la corrección de iluminación deja Otsu ligeramente conservador en disco (`g0004`, `g0017`, `g0034`).
+  - Una vez congelado el pipeline en `dev`, ejecutar una única evaluación final sobre `test` (`split.json`) y posteriormente sobre el conjunto privado de 24 imágenes.
 
 Importante: mirar si se puede ajustar algo más otsu
 Explicar en memoria porque hacemos mascara - erode(mascara) y no canny

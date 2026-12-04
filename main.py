@@ -14,7 +14,7 @@ from metricas import (
 # ==============================================================================
 # CONFIGURACIÓN GENERAL
 # ==============================================================================
-RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0008.jpg"
+RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0021.jpg"
 CARPETA_MASKS = "./VA_P2_Public_Dataset/Masks"
 CARPETA_SALIDA = "ejecuciones"
 METODO_TAG = "otsu2_gauss_fov_comp_hough"
