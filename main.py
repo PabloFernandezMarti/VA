@@ -14,13 +14,15 @@ from metricas import (
 # ==============================================================================
 # CONFIGURACIÓN GENERAL
 # ==============================================================================
-RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0004.jpg"
+RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0008.jpg"
 CARPETA_MASKS = "./VA_P2_Public_Dataset/Masks"
 CARPETA_SALIDA = "ejecuciones"
-METODO_TAG = "otsu2_proteger_centro_hough"
+METODO_TAG = "otsu2_gauss_fov_comp_hough"
 
 MIRROR_HORIZONTAL = False  # Simula un ojo reflejado (disco en el lado opuesto)
 SIGMA_GAUSS = 50
+SIGMA_FONDO = 150          # Sigma grande para estimar la iluminación de fondo (baja frecuencia)
+UMBRAL_FOV = 10            # Umbral en canal R para separar la retina del fondo negro exterior
 TAM_ROI = 600
 TAM_APERTURA = 15
 TAM_CIERRE = 50
@@ -69,13 +71,47 @@ def guardarEjecucion(figuras, params=None, carpeta_base=CARPETA_SALIDA):
 
 
 # ==============================================================================
-# 2. PASO 1: LOCALIZACIÓN DEL DISCO Y RECORTE DE LA ROI
+# 2. PREPROCESADO Y PASO 1: CORRECCIÓN GAUSS FOV, LOCALIZACIÓN Y RECORTE DE ROI
 # ==============================================================================
-"""Localiza el disco mediante máximo tras Gaussiano en (G+R)/2 y recorta la ROI cuadrada."""
-def localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, sigma_gauss=SIGMA_GAUSS, tam_roi=TAM_ROI):
+def corregirIluminacionGaussFov(canal_r, sigma_fondo=SIGMA_FONDO, umbral_fov=UMBRAL_FOV):
+    """
+    Estima la iluminación de fondo de baja frecuencia sobre el canal R completo
+    mediante convolución Gaussiana normalizada al campo de visión (FOV):
+        fondo = Gauss(R * fov) / Gauss(fov)
+    De este modo los píxeles negros exteriores no arrastran hacia abajo la media
+    en el borde del ojo y se evitan halos brillantes artificiales.
+    Devuelve (r_corregido_uint8, fondo_estimado_uint8, mascara_fov_bool).
+    """
+    fov_bool = canal_r > umbral_fov
+    fov = fov_bool.astype(np.float32)
+    r_f = canal_r.astype(np.float32)
+
+    num = cv2.GaussianBlur(r_f * fov, (0, 0), sigmaX=sigma_fondo)
+    den = cv2.GaussianBlur(fov, (0, 0), sigmaX=sigma_fondo)
+
+    fondo = np.zeros_like(r_f)
+    validos = den > 1e-3
+    fondo[validos] = num[validos] / den[validos]
+
+    # Sustracción del fondo + desplazamiento a 128 para mantener rango uint8 dentro del FOV
+    r_corr = np.clip(r_f - fondo + 128.0, 0.0, 255.0)
+    r_corr[~fov_bool] = 0.0
+
+    fondo_vis = np.clip(fondo, 0.0, 255.0)
+    fondo_vis[~fov_bool] = 0.0
+
+    return np.round(r_corr).astype(np.uint8), np.round(fondo_vis).astype(np.uint8), fov_bool
+
+
+def localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, sigma_gauss=SIGMA_GAUSS, tam_roi=TAM_ROI,
+                         sigma_fondo=SIGMA_FONDO, umbral_fov=UMBRAL_FOV):
+    """Localiza el disco mediante máximo tras Gaussiano en (G+R)/2 y recorta la ROI cuadrada."""
     r, g, b = cv2.split(img_rgb)
     gb = (g.astype(np.float32) + b.astype(np.float32)) / 2.0
     gr = (g.astype(np.float32) + r.astype(np.float32)) / 2.0
+
+    # Corrección de iluminación sobre el canal R completo antes de recortar la ROI
+    r_corr, fondo_r, fov_mask = corregirIluminacionGaussFov(r, sigma_fondo=sigma_fondo, umbral_fov=umbral_fov)
 
     suavizado = cv2.GaussianBlur(gr, (0, 0), sigmaX=sigma_gauss)
     _, _, _, (cx, cy) = cv2.minMaxLoc(suavizado)
@@ -89,10 +125,15 @@ def localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, sigma_gauss=SIGMA_GAUSS, t
 
     return {
         "r": r, "g": g, "b": b, "gb": gb, "gr": gr,
+        "fondo_r": fondo_r,
+        "r_corr": r_corr,
+        "fov_mask": fov_mask,
         "centro": (cx, cy),
         "bbox": (x1, y1, x2, y2),
         "roi_rgb": img_rgb[y1:y2, x1:x2],
-        "roi_r": r[y1:y2, x1:x2],
+        "roi_r_orig": r[y1:y2, x1:x2],
+        "roi_r": r_corr[y1:y2, x1:x2],
+        "roi_fov": fov_mask[y1:y2, x1:x2],
         "roi_g": g[y1:y2, x1:x2],
         "roi_gt_disco": gt_disco[y1:y2, x1:x2],
         "roi_gt_copa": gt_copa[y1:y2, x1:x2],
@@ -145,22 +186,37 @@ def limpiarBordes(mascara_bin, centro_roi=None):
     return limpia if np.any(limpia) else mascara_bin
 
 
-def segmentarOtsuDosEtapas(roi_r, roi_g, tam_apertura=TAM_APERTURA, tam_cierre=TAM_CIERRE, centro_roi=None):
+def componentePrincipal(mascara_bin):
+    """Mantiene únicamente la componente conexa de mayor área de una máscara binaria."""
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(mascara_bin)
+    if num_labels <= 2:  # Solo fondo (0) o una única componente (1) -> ya está limpia
+        return mascara_bin
+
+    # Saltamos la etiqueta 0 (fondo) y nos quedamos con la componente de mayor área
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    lbl_mayor = 1 + int(np.argmax(areas))
+    return (labels == lbl_mayor).astype(np.uint8)
+
+
+def segmentarOtsuDosEtapas(roi_r, roi_g, tam_apertura=TAM_APERTURA, tam_cierre=TAM_CIERRE,
+                           centro_roi=None, roi_fov=None):
     kernel_apertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tam_apertura, tam_apertura))
     kernel_cierre = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tam_cierre, tam_cierre))
 
-    # Etapa 1: Otsu en canal R (ignorando borde negro R <= 10) + apertura + limpiar bordes (protegiendo centro) + cierre -> Disco.
-    umbral_r = calcularUmbralOtsu(roi_r, roi_r > 10)
-    mascara_r = (roi_r > umbral_r).astype(np.uint8)
-    apertura_r = limpiarBordes(cv2.morphologyEx(mascara_r, cv2.MORPH_OPEN, kernel_apertura), centro_roi=centro_roi)
-    cierre_r = cv2.morphologyEx(apertura_r, cv2.MORPH_CLOSE, kernel_cierre)
+    mascara_valida_r = roi_fov if roi_fov is not None else (roi_r > UMBRAL_FOV)
 
-    # Etapa 2: Otsu en canal G restringido al disco + apertura + limpiar bordes (protegiendo centro) + cierre -> Copa.
+    # Etapa 1: Otsu en canal R corregido (FOV) + apertura + limpiar bordes + cierre + componente principal -> Disco.
+    umbral_r = calcularUmbralOtsu(roi_r, mascara_valida_r)
+    mascara_r = ((roi_r > umbral_r) & mascara_valida_r).astype(np.uint8)
+    apertura_r = limpiarBordes(cv2.morphologyEx(mascara_r, cv2.MORPH_OPEN, kernel_apertura), centro_roi=centro_roi)
+    cierre_r = componentePrincipal(cv2.morphologyEx(apertura_r, cv2.MORPH_CLOSE, kernel_cierre))
+
+    # Etapa 2: Otsu en canal G original restringido al disco + apertura + limpiar bordes + cierre + componente principal -> Copa.
     roi_g_disco = roi_g * cierre_r
     umbral_g = calcularUmbralOtsu(roi_g, cierre_r == 1)
     mascara_g = ((roi_g > umbral_g) & (cierre_r == 1)).astype(np.uint8)
     apertura_g = limpiarBordes(cv2.morphologyEx(mascara_g, cv2.MORPH_OPEN, kernel_apertura), centro_roi=centro_roi)
-    cierre_g = cv2.morphologyEx(apertura_g, cv2.MORPH_CLOSE, kernel_cierre)
+    cierre_g = componentePrincipal(cv2.morphologyEx(apertura_g, cv2.MORPH_CLOSE, kernel_cierre))
 
     return {
         "umbral_r": umbral_r, "mascara_r": mascara_r, "apertura_r": apertura_r, "cierre_r": cierre_r,
@@ -373,18 +429,18 @@ def crearFiguras(img_rgb, loc, otsu, hough, m_otsu=None, m_hough=None, sigma_gau
     contornos_gt_disco, _ = cv2.findContours(loc["roi_gt_disco"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     contornos_gt_copa, _ = cv2.findContours(loc["roi_gt_copa"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
-    # --- Ventana 1: Original, canales y localización de ROI ---
+    # --- Ventana 1: Original, corrección Gauss FOV y localización de ROI ---
     img_roi_loc = img_rgb.copy()
     cv2.rectangle(img_roi_loc, (x1, y1), (x2, y2), (0, 255, 255), 8)
     cv2.circle(img_roi_loc, (cx, cy), 15, (255, 0, 0), -1)
 
-    fig1, axes1 = plt.subplots(2, 3, figsize=(15, 9), num="Original y canales")
+    fig1, axes1 = plt.subplots(2, 3, figsize=(15, 9), num="Original, corrección Gauss FOV y ROI")
     paneles1 = [
         (img_rgb, "Original (RGB)", None),
-        (loc["r"], "Canal R", "gray"),
-        (loc["g"], "Canal G", "gray"),
-        (loc["b"], "Canal B", "gray"),
-        (loc["gb"], "Combinación (G + B) / 2", "gray"),
+        (loc["r"], "Canal R original", "gray"),
+        (loc["fondo_r"], f"Fondo estimado (Gauss FOV σ={SIGMA_FONDO})", "gray"),
+        (loc["r_corr"], "Canal R corregido (R - fondo + 128)", "gray"),
+        (loc["g"], "Canal G original (Copa)", "gray"),
         (img_roi_loc, f"Localización ROI (Gauss σ={sigma_gauss})", None),
     ]
     for ax, (img, titulo, cmap) in zip(axes1.ravel(), paneles1):
@@ -395,8 +451,8 @@ def crearFiguras(img_rgb, loc, otsu, hough, m_otsu=None, m_hough=None, sigma_gau
     # --- Ventana 2: Máscaras Otsu, apertura y cierres en la ROI ---
     fig2, axes2 = plt.subplots(2, 4, figsize=(18, 9), num="Máscaras Otsu, apertura y cierres (ROI)")
     paneles2 = [
-        (loc["roi_r"], "ROI - Canal R (Disco)", None),
-        (otsu["mascara_r"], f"Otsu Canal R (umbral={otsu['umbral_r']:.0f})", (0, 1)),
+        (loc["roi_r"], "ROI - Canal R corregido (Gauss FOV)", None),
+        (otsu["mascara_r"], f"Otsu Canal R corr. (umbral={otsu['umbral_r']:.0f})", (0, 1)),
         (otsu["apertura_r"], f"Apertura + clear_border ({TAM_APERTURA}px)", (0, 1)),
         (otsu["cierre_r"], f"Cierre Disco ({TAM_CIERRE}px)", (0, 1)),
         (otsu["roi_g_disco"], "ROI - Canal G (dentro del disco)", None),
@@ -524,8 +580,9 @@ def imprimirResumen(loc, otsu, hough, m_loc, m_otsu, m_hough):
         f"Localización vs GT -> Error centroide: {m_loc['error_centroide_px']:.1f} px | "
         f"Cobertura disco en ROI: {100 * m_loc['cobertura_disco_roi']:.1f} %"
     )
-    print(f"Otsu Canal R (Disco, R>10)    -> Umbral: {otsu['umbral_r']:.0f}")
-    print(f"Otsu Canal G (Copa, en disco) -> Umbral: {otsu['umbral_g']:.0f}")
+    print(f"Corrección iluminación -> Gaussiana normalizada FOV (sigma={SIGMA_FONDO})")
+    print(f"Otsu Canal R corr. (Disco, FOV) -> Umbral: {otsu['umbral_r']:.0f}")
+    print(f"Otsu Canal G (Copa, en disco)   -> Umbral: {otsu['umbral_g']:.0f}")
 
     for nombre, elip in [("Disco", hough["elipse_disco"]), ("Copa ", hough["elipse_copa"])]:
         if elip is not None:
@@ -561,11 +618,14 @@ def main():
     # 1. Cargar imagen y Ground Truth
     nombre_img, img_rgb, gt_disco, gt_copa = cargarImagenYgt(RUTA_IMAGEN)
 
-    # 2. Paso 1: Localizar disco y recortar ROI
-    loc = localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, SIGMA_GAUSS, TAM_ROI)
+    # 2. Paso 1: Corrección de iluminación Gauss FOV + localizar disco y recortar ROI
+    loc = localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, SIGMA_GAUSS, TAM_ROI, SIGMA_FONDO, UMBRAL_FOV)
 
     # 3. Paso 2: Segmentación Otsu en 2 etapas dentro de la ROI (apertura + limpiar bordes protegiendo centro + cierre)
-    otsu = segmentarOtsuDosEtapas(loc["roi_r"], loc["roi_g"], TAM_APERTURA, TAM_CIERRE, centro_roi=loc["centro_roi"])
+    otsu = segmentarOtsuDosEtapas(
+        loc["roi_r"], loc["roi_g"], TAM_APERTURA, TAM_CIERRE,
+        centro_roi=loc["centro_roi"], roi_fov=loc["roi_fov"],
+    )
 
     # 4. Paso 3: Bordes binarios + guía en la mitad limpia + Transformada de Hough (elipses)
     usar_mitad_derecha = loc["centro"][0] < (img_rgb.shape[1] // 2)
@@ -590,10 +650,11 @@ def main():
     guardarEjecucion(figuras, params={
         "imagen": nombre_img,
         "metodo_tag": METODO_TAG,
-        "metodo": "Otsu 2 etapas + apertura + clear_border + cierre + Hough Elipses (auto mitad limpia, mirror test)",
+        "metodo": "Corrección iluminación Gauss FOV + Otsu 2 etapas + apertura + clear_border + cierre + componentePrincipal + Hough Elipses",
         "mirror_horizontal": MIRROR_HORIZONTAL,
         "lado_guia": hough["lado_guia"],
         "sigma_gauss": SIGMA_GAUSS,
+        "sigma_fondo": SIGMA_FONDO,
         "umbral_otsu_r": otsu["umbral_r"],
         "umbral_otsu_g": otsu["umbral_g"],
         "apertura": TAM_APERTURA,
