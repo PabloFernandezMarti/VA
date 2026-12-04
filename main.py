@@ -263,7 +263,7 @@ def bordesGuiaMitadLimpia(bordes_bin, mascara_bin, usar_mitad_derecha=True):
 
     return bordes_mitad, bordes_guia, x_corte
 
-
+'''
 def houghElipse(bordes_bin, escala=0.15, min_ratio=0.6, paso_b=1.5):
     """
     Transformada de Hough para elipses (Xie & Ji, 2002) sobre bordes binarios.
@@ -326,7 +326,19 @@ def houghElipse(bordes_bin, escala=0.15, min_ratio=0.6, paso_b=1.5):
                 )
 
     return mejor_elipse
-
+'''
+    
+def ajustarElipseMinCuadrados(bordes_bin):
+    """Ajusta una elipse con cv2.fitEllipse y devuelve (xc, yc, a, b, angulo, n_puntos)."""
+    ys, xs = np.nonzero(bordes_bin)
+    if xs.size < 5:
+        return None
+    pts = np.column_stack((xs, ys)).astype(np.float32)
+    try:
+        (xc, yc), (w_e, h_e), angulo = cv2.fitEllipse(pts)
+        return (float(xc), float(yc), float(w_e / 2.0), float(h_e / 2.0), float(angulo), int(xs.size))
+    except cv2.error:
+        return None
 
 def dibujarElipse(imagen, elipse, color, grosor=-1):
     if elipse is None:
@@ -343,8 +355,11 @@ def ajustarHough(cierre_r, cierre_g, usar_mitad_derecha=True):
     bordes_r_mitad, bordes_r_guia, x_corte_r = bordesGuiaMitadLimpia(bordes_r, cierre_r, usar_mitad_derecha)
     bordes_g_mitad, bordes_g_guia, x_corte_g = bordesGuiaMitadLimpia(bordes_g, cierre_g, usar_mitad_derecha)
 
-    elip_disco = houghElipse(bordes_r_guia)
-    elip_copa = houghElipse(bordes_g_guia)
+    #elip_disco = houghElipse(bordes_r_guia)
+    #elip_copa = houghElipse(bordes_g_guia)
+
+    elip_disco = ajustarElipseMinCuadrados(bordes_r_guia)
+    elip_copa = ajustarElipseMinCuadrados(bordes_g_guia)
 
     mascara_elip_r = np.zeros_like(cierre_r, dtype=np.uint8)
     mascara_elip_g = np.zeros_like(cierre_g, dtype=np.uint8)

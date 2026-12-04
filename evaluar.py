@@ -8,11 +8,13 @@ from main import (
     CARPETA_MASKS,
     CARPETA_SALIDA,
     METODO_TAG,
+    SIGMA_FONDO,
     SIGMA_GAUSS,
     TAM_APERTURA,
     TAM_CIERRE,
     TAM_ROI,
     TOLERANCIA_FRONTERA_PX,
+    UMBRAL_FOV,
     ajustarHough,
     cargarImagenYgt,
     localizarYrecortarRoi,
@@ -29,8 +31,11 @@ def evaluarImagen(img_id, mirror=False, tolerancia_px=TOLERANCIA_FRONTERA_PX):
     ruta_img = os.path.join(RUTA_IMAGENES, f"{img_id}.jpg")
     _, img_rgb, gt_disco, gt_copa = cargarImagenYgt(ruta_img, CARPETA_MASKS, mirror=mirror)
 
-    loc = localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, SIGMA_GAUSS, TAM_ROI)
-    otsu = segmentarOtsuDosEtapas(loc["roi_r"], loc["roi_g"], TAM_APERTURA, TAM_CIERRE)
+    loc = localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, SIGMA_GAUSS, TAM_ROI, SIGMA_FONDO, UMBRAL_FOV)
+    otsu = segmentarOtsuDosEtapas(
+        loc["roi_r"], loc["roi_g"], TAM_APERTURA, TAM_CIERRE,
+        centro_roi=loc["centro_roi"], roi_fov=loc["roi_fov"],
+    )
     usar_mitad_derecha = loc["centro"][0] < (img_rgb.shape[1] // 2)
     hough = ajustarHough(otsu["cierre_r"], otsu["cierre_g"], usar_mitad_derecha=usar_mitad_derecha)
 
