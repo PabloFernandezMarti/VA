@@ -12,17 +12,18 @@ from auxiliares import (
     extraerBordesBinarios,
     guardarEjecucion,
     houghElipse,
+    houghElipsePonderadaCentro,
     limpiarBordes,
     preprocesarCanalCopa,
     redondearSeguro,
 )
 from metricas import evaluarLocalizacion, evaluarSegmentacion
-from visualizacion import crearFiguras
+from visualizacion import crearFiguras, imprimirGuiaMetricas, imprimirSeccion, imprimirTabla
 
 
 # --- Configuración general ---
 
-RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/n0013.jpg"
+RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0001.jpg"
 CARPETA_MASCARAS = "./VA_P2_Public_Dataset/Masks"
 CARPETA_SALIDA = "ejecuciones"
 ETIQUETA_METODO = "otsu2_gauss_fov_copa_sin_sesgo_hough"
@@ -41,6 +42,8 @@ CANAL_COPA = "GB"             # Canal para la copa: "G", "B" o "GB" (media de G 
 TAM_CIERRE_VASOS = 25         # Cierre morfológico en grises antes de Otsu para borrar venas (0 = desactivado)
 QUITAR_RAMPA_COPA = True      # Resta un plano lineal en el disco para igualar brillo izq-der
 ESPEJO_COPA = False           # False = Hough usa el contorno completo de la copa sin reflejar
+USAR_HOUGH_CENTRO_COPA = True # True = usa houghElipsePonderadaCentro; False = usa houghElipse normal
+SIGMA_CENTRO_COPA = 0.25      # Anchura del peso por cercanía al centro del disco (en radios de disco)
 
 
 # --- Paso 1: corrección de iluminación, localización y recorte de ROI ---
@@ -148,7 +151,8 @@ def segmentarOtsuDosEtapas(roi_r, roi_g, roi_b, tam_apertura=TAM_APERTURA, tam_c
 
 # --- Paso 3: ajuste de elipses con Transformada de Hough ---
 
-def ajustarHough(cierre_r, cierre_g, usar_mitad_derecha=True, espejo_copa=ESPEJO_COPA):
+def ajustarHough(cierre_r, cierre_g, usar_mitad_derecha=True, espejo_copa=ESPEJO_COPA,
+                 usar_hough_centro_copa=USAR_HOUGH_CENTRO_COPA, sigma_centro_copa=SIGMA_CENTRO_COPA):
     """Extrae contornos binarios y ajusta elipses de Hough (guía simétrica en disco; contorno completo en copa)."""
     bordes_r = extraerBordesBinarios(cierre_r)
     bordes_g = extraerBordesBinarios(cierre_g)
@@ -165,7 +169,16 @@ def ajustarHough(cierre_r, cierre_g, usar_mitad_derecha=True, espejo_copa=ESPEJO
         x_corte_g = None
 
     elipse_disco = houghElipse(bordes_r_guia)
-    elipse_copa = houghElipse(bordes_g_guia)
+
+    # Elegir entre el Hough clásico y el Hough ponderado por cercanía al centro del disco
+    if usar_hough_centro_copa and elipse_disco is not None:
+        centro_disco = (elipse_disco[0], elipse_disco[1])
+        radio_disco = 0.5 * (elipse_disco[2] + elipse_disco[3])
+        elipse_copa = houghElipsePonderadaCentro(
+            bordes_g_guia, centro_disco, radio_disco, sigma_rel=sigma_centro_copa,
+        )
+    else:
+        elipse_copa = houghElipse(bordes_g_guia)
 
     mascara_elip_r = np.zeros_like(cierre_r, dtype=np.uint8)
     mascara_elip_g = np.zeros_like(cierre_g, dtype=np.uint8)
@@ -186,52 +199,113 @@ def ajustarHough(cierre_r, cierre_g, usar_mitad_derecha=True, espejo_copa=ESPEJO
 
 # --- Resumen por consola y flujo principal ---
 
-def imprimirResumen(loc, otsu, hough, metricas_loc, metricas_otsu, metricas_hough):
-    """Muestra por consola los parámetros detectados, métricas de segmentación y CDR."""
+def imprimirResumen(nombre_img, loc, otsu, hough, metricas_loc, metricas_otsu, metricas_hough):
+    """Muestra por consola un informe estructurado por secciones: operaciones, datos, métricas y guía."""
     cx, cy = loc["centro"]
     x1, y1, x2, y2 = loc["caja_roi"]
     pendiente_x, pendiente_y, _ = otsu["coefs_rampa"]
 
-    print(f"Centroide (Gauss sigma={SIGMA_GAUSS}): ({cx}, {cy}) | ROI: x=[{x1}, {x2}], y=[{y1}, {y2}]")
+    # 1. Operaciones aplicadas
+    imprimirSeccion(f"1. OPERACIONES APLICADAS — Imagen: {nombre_img}")
+    print(f"  * Preprocesado global : Espejo horizontal = {ESPEJO_HORIZONTAL} | Corrección fondo R = Gauss FOV (σ={SIGMA_FONDO}, umbral FOV={UMBRAL_FOV})")
+    print(f"  * Localización y ROI  : Máximo en (G+R)/2 suavizado (Gauss σ={SIGMA_GAUSS}) | Recorte ROI = {TAM_ROI}×{TAM_ROI} px")
+    print(f"  * Segmentación Disco  : Otsu en R corregido (FOV) -> Apertura ({TAM_APERTURA}px) -> limpiarBordes -> Cierre ({TAM_CIERRE}px) -> componentePrincipal")
     print(
-        f"Localización vs GT -> Error centroide: {metricas_loc['error_centroide_px']:.1f} px | "
-        f"Cobertura disco en ROI: {100 * metricas_loc['cobertura_disco_roi']:.1f} %"
+        f"  * Preprocesado Copa   : Canal = {CANAL_COPA} | Cierre grises sin venas = {TAM_CIERRE_VASOS}px | "
+        f"Quitar rampa lineal = {QUITAR_RAMPA_COPA}"
     )
-    print(f"Corrección iluminación -> Gaussiana normalizada FOV (sigma={SIGMA_FONDO})")
-    print(f"Otsu Canal R corr. (Disco, FOV) -> Umbral: {otsu['umbral_r']:.0f}")
     print(
-        f"Otsu Copa ({CANAL_COPA}, cierre_vasos={TAM_CIERRE_VASOS}, "
-        f"quitar_rampa={QUITAR_RAMPA_COPA} [dx={pendiente_x:+.3f}, dy={pendiente_y:+.3f}], "
-        f"espejo_copa={ESPEJO_COPA}) -> Umbral: {otsu['umbral_g']:.0f}"
+        f"  * Ajuste Hough        : Disco = mitad {hough['lado_guia']} reflejada | "
+        f"Copa = {'mitad reflejada' if ESPEJO_COPA else 'contorno completo'} | "
+        f"Peso por centro en Copa = {USAR_HOUGH_CENTRO_COPA} (σ={SIGMA_CENTRO_COPA}·R)"
     )
 
-    for nombre, elipse in [("Disco", hough["elipse_disco"]), ("Copa ", hough["elipse_copa"])]:
+    # 2. Datos extraídos de la imagen
+    imprimirSeccion("2. DATOS EXTRAÍDOS")
+    print(f"  * Centroide detectado : ({cx}, {cy}) px")
+    print(f"  * Recorte ROI         : x=[{x1}, {x2}], y=[{y1}, {y2}]")
+    print(f"  * Umbrales Otsu       : Disco (R corr.) = {otsu['umbral_r']:.0f} | Copa ({CANAL_COPA} prep.) = {otsu['umbral_g']:.0f}")
+    print(f"  * Plano/rampa en disco: pendiente horizontal dx={pendiente_x:+.3f}/px | vertical dy={pendiente_y:+.3f}/px")
+    print("\n  Elipses ajustadas por Transformada de Hough (coordenadas dentro de la ROI):")
+    filas_elipses = []
+    for nombre, elipse in [("Disco", hough["elipse_disco"]), ("Copa", hough["elipse_copa"])]:
         if elipse is not None:
-            print(
-                f"Hough Elipse  {nombre} -> centro=({elipse[0]:.1f}, {elipse[1]:.1f}), "
-                f"a={elipse[2]:.1f}, b={elipse[3]:.1f}, ang={elipse[4]:.1f}°, votos={elipse[5]}"
-            )
+            filas_elipses.append([
+                nombre,
+                f"({elipse[0]:.1f}, {elipse[1]:.1f})",
+                f"{elipse[2]:.1f} px",
+                f"{elipse[3]:.1f} px",
+                f"{elipse[4]:.1f}°",
+                str(elipse[5]),
+            ])
+        else:
+            filas_elipses.append([nombre, "No detectada", "-", "-", "-", "0"])
+    imprimirTabla(
+        ["Estructura", "Centro (x, y)", "Semieje a", "Semieje b", "Ángulo", "Votos"],
+        filas_elipses,
+        alineaciones=["<", ">", ">", ">", ">", ">"],
+    )
 
+    # 3. Métricas de localización y segmentación
     tol = TOLERANCIA_FRONTERA_PX
-    print(f"\n--- Métricas de segmentación (Región + Frontera, tol={tol:.0f} px) ---")
-    print(f"{'Estructura / Método':<24} {'Dice':>7} {'IoU':>7} {'Prec':>7} {'Sens':>7} {'ASSD':>8} {'HD95':>8} {'HD':>8} {f'BF@{tol:.0f}px':>8}")
-    print("-" * 92)
-    for clave_est, nombre_est in [("disco", "Disco"), ("copa", "Copa")]:
+    imprimirSeccion(f"3. MÉTRICAS DE LOCALIZACIÓN Y SEGMENTACIÓN (tolerancia frontera = {tol:.0f} px)")
+    estado_roi = "Sí (100 %)" if metricas_loc["disco_completo_en_roi"] else "No (parcial)"
+    imprimirTabla(
+        ["Error centroide", "Cobertura disco en ROI", "Disco completo en ROI"],
+        [[
+            f"{metricas_loc['error_centroide_px']:.1f} px",
+            f"{100 * metricas_loc['cobertura_disco_roi']:.1f} %",
+            estado_roi,
+        ]],
+        alineaciones=[">", ">", "^"],
+    )
+
+    print()
+    filas_seg = []
+    for idx_est, (clave_est, nombre_est) in enumerate([("disco", "Disco"), ("copa", "Copa")]):
+        if idx_est > 0:
+            filas_seg.append(None)  # Línea divisoria entre Disco y Copa
         for met, nombre_m in [(metricas_otsu, "Otsu (cierre)"), (metricas_hough, "Hough Elipses")]:
             m = met[clave_est]
-            print(
-                f"{f'{nombre_est} - {nombre_m}':<24} "
-                f"{m['dice']:7.3f} {m['iou']:7.3f} {m['precision']:7.3f} {m['sensibilidad']:7.3f} "
-                f"{m['assd_px']:7.1f}px {m['hd95_px']:7.1f}px {m['hd_px']:7.1f}px {m['bf_score']:7.3f}"
-            )
+            filas_seg.append([
+                f"{nombre_est} - {nombre_m}",
+                f"{m['dice']:.3f}",
+                f"{m['iou']:.3f}",
+                f"{m['precision']:.3f}",
+                f"{m['sensibilidad']:.3f}",
+                f"{m['assd_px']:.1f} px",
+                f"{m['hd95_px']:.1f} px",
+                f"{m['hd_px']:.1f} px",
+                f"{m['bf_score']:.3f}",
+            ])
+    imprimirTabla(
+        ["Estructura / Método", "Dice", "IoU", "Prec", "Sens", "ASSD", "HD95", "HD", f"BF@{tol:.0f}px"],
+        filas_seg,
+        alineaciones=["<", ">", ">", ">", ">", ">", ">", ">", ">"],
+    )
 
-    print("\n--- Ratio Copa-Disco (CDR vertical) ---")
+    # 4. Métricas de Ratio Copa-Disco (CDR vertical)
+    imprimirSeccion("4. MÉTRICAS DE RATIO COPA-DISCO (CDR VERTICAL)")
+    filas_cdr = []
     for met, nombre_m in [(metricas_otsu, "Otsu (cierre)"), (metricas_hough, "Hough Elipses")]:
         c = met["cdr"]
-        print(
-            f"  {nombre_m:<15} -> CDR pred: {c['cdr_pred']:.3f} | CDR GT: {c['cdr_gt']:.3f} | "
-            f"Error: {c['error_cdr']:+.3f} (|err|={c['error_abs_cdr']:.3f})"
-        )
+        filas_cdr.append([
+            nombre_m,
+            f"{c['altura_disco_pred']} px (GT: {c['altura_disco_gt']})",
+            f"{c['altura_copa_pred']} px (GT: {c['altura_copa_gt']})",
+            f"{c['cdr_pred']:.3f}",
+            f"{c['cdr_gt']:.3f}",
+            f"{c['error_cdr']:+.3f}",
+            f"{c['error_abs_cdr']:.3f}",
+        ])
+    imprimirTabla(
+        ["Método", "Altura Disco", "Altura Copa", "CDR Pred.", "CDR GT", "Error", "|Error|"],
+        filas_cdr,
+        alineaciones=["<", ">", ">", ">", ">", ">", ">"],
+    )
+
+    # 5. Guía explicativa de las métricas
+    imprimirGuiaMetricas(tolerancia_px=tol)
 
 
 def main():
@@ -259,6 +333,8 @@ def main():
         otsu["cierre_r"], otsu["cierre_g"],
         usar_mitad_derecha=usar_mitad_derecha,
         espejo_copa=ESPEJO_COPA,
+        usar_hough_centro_copa=USAR_HOUGH_CENTRO_COPA,
+        sigma_centro_copa=SIGMA_CENTRO_COPA,
     )
 
     # 5. Paso 4: evaluación cuantitativa (localización, región, frontera y CDR)
@@ -273,7 +349,7 @@ def main():
     )
 
     # 6. Imprimir resumen y construir las 6 figuras de resultados parciales
-    imprimirResumen(loc, otsu, hough, metricas_loc, metricas_otsu, metricas_hough)
+    imprimirResumen(nombre_img, loc, otsu, hough, metricas_loc, metricas_otsu, metricas_hough)
     config_vis = {
         "sigma_gauss": SIGMA_GAUSS,
         "sigma_fondo": SIGMA_FONDO,
@@ -297,6 +373,8 @@ def main():
         "tam_cierre_vasos": TAM_CIERRE_VASOS,
         "quitar_rampa_copa": QUITAR_RAMPA_COPA,
         "espejo_copa": ESPEJO_COPA,
+        "usar_hough_centro_copa": USAR_HOUGH_CENTRO_COPA,
+        "sigma_centro_copa": SIGMA_CENTRO_COPA,
         "sigma_gauss": SIGMA_GAUSS,
         "sigma_fondo": SIGMA_FONDO,
         "umbral_otsu_r": otsu["umbral_r"],

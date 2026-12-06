@@ -304,6 +304,98 @@ def crearFiguraValidacionFronteras(loc, otsu, hough, metricas_otsu, metricas_hou
     return figura
 
 
+# --- Utilidades de impresión por terminal ---
+
+def imprimirSeccion(titulo, ancho=100):
+    """Imprime un encabezado de sección bien diferenciado con líneas de '='."""
+    print("\n" + "=" * ancho)
+    print(f"  {titulo}")
+    print("=" * ancho)
+
+
+def imprimirTabla(cabeceras, filas, alineaciones=None):
+    """Imprime una tabla alineada con bordes claros; usar None en filas inserta un separador."""
+    if alineaciones is None:
+        alineaciones = ["<"] * len(cabeceras)
+
+    # Calcular el ancho necesario para cada columna según cabeceras y valores
+    anchos = [len(str(c)) for c in cabeceras]
+    for fila in filas:
+        if fila is None:
+            continue
+        for i, valor in enumerate(fila):
+            anchos[i] = max(anchos[i], len(str(valor)))
+
+    borde_fino = "+" + "+".join("-" * (w + 2) for w in anchos) + "+"
+    borde_cabecera = "+" + "+".join("=" * (w + 2) for w in anchos) + "+"
+
+    def formatearFila(celdas):
+        partes = [f" {str(v):{a}{w}} " for v, a, w in zip(celdas, alineaciones, anchos)]
+        return "|" + "|".join(partes) + "|"
+
+    print(borde_fino)
+    print(formatearFila(cabeceras))
+    print(borde_cabecera)
+    for fila in filas:
+        if fila is None:
+            print(borde_fino)
+        else:
+            print(formatearFila(fila))
+    print(borde_fino)
+
+
+def imprimirGuiaMetricas(tolerancia_px=5.0):
+    """Imprime una guía breve de todas las métricas: qué miden, para qué se usan y qué datos usan."""
+    imprimirSeccion("GUÍA DE MÉTRICAS UTILIZADAS")
+    guia = [
+        ("Error centroide",
+         "Distancia (px) entre el centro detectado y el centro real del disco.",
+         "Comprobar si el Paso 1 apunta al disco o se desvía a un reflejo.",
+         "Centroide detectado (cx, cy) y centroide del disco GT."),
+        ("Cobertura ROI",
+         "Porcentaje del área del disco GT contenido dentro del recorte ROI.",
+         "Verificar que la ROI (600x600) no corta ningún trozo del disco.",
+         "Caja de la ROI y máscara binaria del disco GT."),
+        ("Dice",
+         "Solapamiento global entre máscara predicha y GT (de 0 a 1; 1 = perfecto).",
+         "Métrica principal de calidad de segmentación (estándar en REFUGE).",
+         "Píxeles de aciertos (TP), falsos positivos (FP) y falsos negativos (FN)."),
+        ("IoU (Jaccard)",
+         "Intersección dividida entre unión de ambas máscaras (de 0 a 1).",
+         "Medir solapamiento de área penalizando más los errores que Dice.",
+         "Píxeles TP, FP y FN de las máscaras predicha y GT."),
+        ("Precisión",
+         "Fracción de píxeles predichos que son realmente correctos (de 0 a 1).",
+         "Detectar sobresegmentación (si es baja, la máscara se pasa hacia fuera).",
+         "Píxeles TP y FP de las máscaras predicha y GT."),
+        ("Sensibilidad",
+         "Fracción de la estructura real (GT) cubierta por la predicción (0 a 1).",
+         "Detectar subsegmentación (si es baja, la máscara se queda corta).",
+         "Píxeles TP y FN de las máscaras predicha y GT."),
+        ("ASSD (px)",
+         "Distancia media (px) entre el contorno predicho y el contorno GT.",
+         "Medir el error geométrico típico del borde en píxeles.",
+         "Contornos de 1 px (predicho y GT) y transformada de distancia euclídea."),
+        ("HD95 / HD (px)",
+         "Error máximo del borde (HD) o percentil 95 ignorando picos extremos (HD95).",
+         "Detectar salientes o deformaciones locales graves en el contorno.",
+         "Distancias euclídeas entre todos los píxeles de los contornos predicho y GT."),
+        (f"BF@{tolerancia_px:.0f}px",
+         f"F1-score de los píxeles de borde a distancia <= {tolerancia_px:.0f} px del contorno GT.",
+         "Medir qué fracción del contorno queda prácticamente clavada al GT.",
+         "Contornos de 1 px (predicho y GT) y umbral de tolerancia en píxeles."),
+        ("CDR / Error / MAE",
+         "Cociente altura_copa / altura_disco, su diferencia con el GT y error absoluto.",
+         "Indicador clínico de glaucoma; el signo indica sesgo y |err|/MAE la magnitud.",
+         "Altura vertical (px) de las máscaras de copa y disco (predichas y GT)."),
+    ]
+    for nombre, mide, uso, datos in guia:
+        print(f"  * {nombre}:")
+        print(f"      - Qué mide : {mide}")
+        print(f"      - Uso      : {uso}")
+        print(f"      - Datos    : {datos}")
+
+
 # --- Orquestador de figuras ---
 
 def crearFiguras(img_rgb, loc, otsu, hough, metricas_otsu=None, metricas_hough=None, config=None):

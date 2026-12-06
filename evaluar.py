@@ -12,6 +12,7 @@ from main import (
     ESPEJO_COPA,
     ETIQUETA_METODO,
     QUITAR_RAMPA_COPA,
+    SIGMA_CENTRO_COPA,
     SIGMA_FONDO,
     SIGMA_GAUSS,
     TAM_APERTURA,
@@ -20,11 +21,13 @@ from main import (
     TAM_ROI,
     TOLERANCIA_FRONTERA_PX,
     UMBRAL_FOV,
+    USAR_HOUGH_CENTRO_COPA,
     ajustarHough,
     localizarYrecortarRoi,
     segmentarOtsuDosEtapas,
 )
 from metricas import evaluarLocalizacion, evaluarSegmentacion
+from visualizacion import imprimirGuiaMetricas, imprimirSeccion, imprimirTabla
 
 RUTA_IMAGENES = "./VA_P2_Public_Dataset/Images"
 RUTA_SPLIT = "./VA_P2_Public_Dataset/split.json"
@@ -45,7 +48,10 @@ def evaluarImagen(id_imagen, espejo=False, tolerancia_px=TOLERANCIA_FRONTERA_PX)
     usar_mitad_derecha = loc["centro"][0] < (img_rgb.shape[1] // 2)
     hough = ajustarHough(
         otsu["cierre_r"], otsu["cierre_g"],
-        usar_mitad_derecha=usar_mitad_derecha, espejo_copa=ESPEJO_COPA,
+        usar_mitad_derecha=usar_mitad_derecha,
+        espejo_copa=ESPEJO_COPA,
+        usar_hough_centro_copa=USAR_HOUGH_CENTRO_COPA,
+        sigma_centro_copa=SIGMA_CENTRO_COPA,
     )
 
     metricas_loc = evaluarLocalizacion(loc["centro"], loc["caja_roi"], gt_disco)
@@ -97,63 +103,105 @@ def resumirColumna(filas, clave):
 
 
 def imprimirTablaResumen(filas, nombre_conjunto, tolerancia_px):
-    """Imprime las tablas resumen de localización, segmentación, CDR y los 5 peores casos."""
+    """Imprime las tablas resumen de localización, segmentación, CDR, peores casos y guía."""
     total = len(filas)
     completos = sum(fila["loc_disco_completo"] for fila in filas)
     err_media, err_desv, err_med = resumirColumna(filas, "loc_error_px")
 
-    print("\n" + "=" * 92)
-    print(f"EVALUACIÓN CUANTITATIVA — split='{nombre_conjunto}' ({total} imágenes) | tolerancia frontera={tolerancia_px:.0f} px")
-    print("=" * 92)
+    # 1. Operaciones y configuración evaluada
+    imprimirSeccion(f"1. CONFIGURACIÓN EVALUADA — split='{nombre_conjunto}' ({total} imágenes)", ancho=118)
+    print(f"  * Disco : Gauss FOV (σ={SIGMA_FONDO}) + Otsu R + Apertura ({TAM_APERTURA}px) + limpiarBordes + Cierre ({TAM_CIERRE}px) + componentePrincipal + Hough mitad limpia")
     print(
-        f"Localización ROI: {completos}/{total} ({100 * completos / total:.1f} %) discos 100% contenidos | "
-        f"Error centroide: {err_media:.1f} ± {err_desv:.1f} px (mediana {err_med:.1f} px)"
+        f"  * Copa  : Canal {CANAL_COPA} + Cierre grises ({TAM_CIERRE_VASOS}px) + Quitar rampa ({QUITAR_RAMPA_COPA}) + "
+        f"Espejo ({ESPEJO_COPA}) + Hough centro ({USAR_HOUGH_CENTRO_COPA}, σ={SIGMA_CENTRO_COPA}·R)"
     )
 
-    print("\n--- Segmentación: Media ± Desv. típica (Mediana) ---")
-    cabecera = f"{'Estructura / Método':<23} {'Dice':>19} {'IoU':>19} {'ASSD (px)':>19} {'HD95 (px)':>19} {'HD (px)':>19} {f'BF@{tolerancia_px:.0f}px':>19}"
-    print(cabecera)
-    print("-" * len(cabecera))
+    # 2. Localización ROI
+    imprimirSeccion("2. MÉTRICAS DE LOCALIZACIÓN DEL DISCO (ROI)", ancho=118)
+    imprimirTabla(
+        ["Discos 100 % en ROI", "Error centroide (Media ± Desv.)", "Error centroide (Mediana)"],
+        [[
+            f"{completos}/{total} ({100 * completos / total:.1f} %)",
+            f"{err_media:.1f} ± {err_desv:.1f} px",
+            f"{err_med:.1f} px",
+        ]],
+        alineaciones=["^", ">", ">"],
+    )
 
-    for clave_est, nombre_est in [("disco", "Disco"), ("copa", "Copa")]:
+    # 3. Segmentación (Media ± Desv. (Mediana))
+    imprimirSeccion(f"3. MÉTRICAS DE SEGMENTACIÓN — Media ± Desv. (Mediana) | tol={tolerancia_px:.0f} px", ancho=118)
+    filas_seg = []
+    for idx_est, (clave_est, nombre_est) in enumerate([("disco", "Disco"), ("copa", "Copa")]):
+        if idx_est > 0:
+            filas_seg.append(None)
         for metodo, nombre_metodo in [("otsu", "Otsu (cierre)"), ("hough", "Hough Elipses")]:
-            etiqueta = f"{nombre_est} - {nombre_metodo}"
             dice_m, dice_s, dice_med = resumirColumna(filas, f"{metodo}_{clave_est}_dice")
             iou_m, iou_s, iou_med = resumirColumna(filas, f"{metodo}_{clave_est}_iou")
             assd_m, assd_s, assd_med = resumirColumna(filas, f"{metodo}_{clave_est}_assd_px")
             hd95_m, hd95_s, hd95_med = resumirColumna(filas, f"{metodo}_{clave_est}_hd95_px")
             hd_m, hd_s, hd_med = resumirColumna(filas, f"{metodo}_{clave_est}_hd_px")
             bf_m, bf_s, bf_med = resumirColumna(filas, f"{metodo}_{clave_est}_bf_score")
-            print(
-                f"{etiqueta:<23} "
-                f"{dice_m:.3f}±{dice_s:.3f}({dice_med:.3f}) "
-                f"{iou_m:.3f}±{iou_s:.3f}({iou_med:.3f}) "
-                f"{assd_m:5.1f}±{assd_s:4.1f}({assd_med:4.1f}) "
-                f"{hd95_m:5.1f}±{hd95_s:4.1f}({hd95_med:4.1f}) "
-                f"{hd_m:5.1f}±{hd_s:4.1f}({hd_med:4.1f}) "
-                f"{bf_m:.3f}±{bf_s:.3f}({bf_med:.3f})"
-            )
+            filas_seg.append([
+                f"{nombre_est} - {nombre_metodo}",
+                f"{dice_m:.3f}±{dice_s:.3f} ({dice_med:.3f})",
+                f"{iou_m:.3f}±{iou_s:.3f} ({iou_med:.3f})",
+                f"{assd_m:.1f}±{assd_s:.1f} ({assd_med:.1f})",
+                f"{hd95_m:.1f}±{hd95_s:.1f} ({hd95_med:.1f})",
+                f"{hd_m:.1f}±{hd_s:.1f} ({hd_med:.1f})",
+                f"{bf_m:.3f}±{bf_s:.3f} ({bf_med:.3f})",
+            ])
+    imprimirTabla(
+        ["Estructura / Método", "Dice", "IoU", "ASSD (px)", "HD95 (px)", "HD (px)", f"BF@{tolerancia_px:.0f}px"],
+        filas_seg,
+        alineaciones=["<", ">", ">", ">", ">", ">", ">"],
+    )
 
-    print("\n--- CDR (Ratio Copa-Disco vertical) ---")
+    # 4. CDR vertical
+    imprimirSeccion("4. MÉTRICAS DE RATIO COPA-DISCO (CDR VERTICAL)", ancho=118)
+    filas_cdr = []
     for metodo, nombre_metodo in [("otsu", "Otsu (cierre)"), ("hough", "Hough Elipses")]:
         mae_media, mae_desv, mae_med = resumirColumna(filas, f"{metodo}_cdr_abs_error")
         sesgo_medio, _, _ = resumirColumna(filas, f"{metodo}_cdr_error")
-        print(f"  {nombre_metodo:<15} -> MAE: {mae_media:.4f} ± {mae_desv:.4f} (mediana {mae_med:.4f}) | Sesgo medio: {sesgo_medio:+.4f}")
+        filas_cdr.append([
+            nombre_metodo,
+            f"{mae_media:.4f} ± {mae_desv:.4f}",
+            f"{mae_med:.4f}",
+            f"{sesgo_medio:+.4f}",
+        ])
+    imprimirTabla(
+        ["Método", "MAE (Media ± Desv.)", "MAE (Mediana)", "Sesgo medio"],
+        filas_cdr,
+        alineaciones=["<", ">", ">", ">"],
+    )
 
-    # Ordenar de mayor a menor ASSD (si una máscara salió vacía con NaN, aparece primero)
-    print("\n--- 5 peores imágenes en Hough Elipses (por ASSD de Disco y Copa) ---")
-    for clave_est, nombre_est in [("disco", "Disco"), ("copa", "Copa")]:
+    # 5. Peores casos en Hough Elipses
+    imprimirSeccion("5. 5 PEORES IMÁGENES EN HOUGH ELIPSES (POR ASSD)", ancho=118)
+    filas_peores = []
+    for idx_est, (clave_est, nombre_est) in enumerate([("disco", "Disco"), ("copa", "Copa")]):
+        if idx_est > 0:
+            filas_peores.append(None)
         clave_assd = f"hough_{clave_est}_assd_px"
         peores = sorted(
             filas,
             key=lambda fila: np.inf if np.isnan(fila[clave_assd]) else fila[clave_assd],
             reverse=True,
         )[:5]
-        resumen = ", ".join(
-            f"{f['imagen']} (Dice={f[f'hough_{clave_est}_dice']:.3f}, ASSD={f[clave_assd]:.1f}px, HD95={f[f'hough_{clave_est}_hd95_px']:.1f}px)"
-            for f in peores
-        )
-        print(f"  {nombre_est}: {resumen}")
+        for fila in peores:
+            filas_peores.append([
+                nombre_est,
+                fila["imagen"],
+                f"{fila[f'hough_{clave_est}_dice']:.3f}",
+                f"{fila[clave_assd]:.1f} px",
+                f"{fila[f'hough_{clave_est}_hd95_px']:.1f} px",
+            ])
+    imprimirTabla(
+        ["Estructura", "Imagen", "Dice", "ASSD", "HD95"],
+        filas_peores,
+        alineaciones=["<", "<", ">", ">", ">"],
+    )
+
+    # 6. Guía de métricas
+    imprimirGuiaMetricas(tolerancia_px=tolerancia_px)
 
 
 def guardarCsv(filas, ruta_csv):

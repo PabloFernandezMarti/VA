@@ -311,6 +311,74 @@ def houghElipse(bordes_bin, escala=0.15, ratio_min=0.6, paso_b=1.5):
     return mejor_elipse
 
 
+def houghElipsePonderadaCentro(bordes_bin, centro_ref, radio_ref, sigma_rel=0.25,
+                               escala=0.15, ratio_min=0.6, paso_b=1.5):
+    """Igual que houghElipse, pero pondera los votos según la cercanía del centro a centro_ref."""
+    filas, cols = np.nonzero(bordes_bin)
+    if cols.size < 10:
+        return None
+
+    # Reducir resolución y muestrear hasta 120 puntos para mantener el mismo coste que houghElipse
+    puntos = np.unique(np.column_stack((np.round(cols * escala), np.round(filas * escala))), axis=0)
+    if len(puntos) > 120:
+        puntos = puntos[np.linspace(0, len(puntos) - 1, 120, dtype=int)]
+
+    tam_max = max(puntos[:, 0].max() - puntos[:, 0].min(), puntos[:, 1].max() - puntos[:, 1].min())
+    eje_min, eje_max = max(6.0, tam_max * 0.55), tam_max * 1.15
+
+    px, py = puntos[:, 0], puntos[:, 1]
+    num_puntos = len(puntos)
+    cx_ref_esc, cy_ref_esc = centro_ref[0] * escala, centro_ref[1] * escala
+    radio_ref_esc = max(1.0, radio_ref * escala)
+
+    mejor_puntuacion = -1.0
+    mejor_elipse = None
+
+    for i in range(num_puntos - 1):
+        distancias = np.hypot(px[i + 1:] - px[i], py[i + 1:] - py[i])
+
+        for desplaz in np.where((distancias >= eje_min) & (distancias <= eje_max))[0]:
+            j = i + 1 + desplaz
+            semieje_a = 0.5 * distancias[desplaz]
+            x0, y0 = 0.5 * (px[i] + px[j]), 0.5 * (py[i] + py[j])
+            angulo = np.arctan2(py[j] - py[i], px[j] - px[i])
+            cos_a, sen_a = np.cos(angulo), np.sin(angulo)
+
+            rx, ry = px - x0, py - y0
+            coord_u = rx * cos_a + ry * sen_a
+            coord_v = -rx * sen_a + ry * cos_a
+
+            u2_entre_a2 = (coord_u * coord_u) / (semieje_a * semieje_a)
+            validos = u2_entre_a2 < 0.99
+            if not np.any(validos):
+                continue
+
+            valores_b = np.sqrt((coord_v[validos] ** 2) / (1.0 - u2_entre_a2[validos]))
+            b_validos = valores_b[(valores_b >= ratio_min * semieje_a) & (valores_b <= semieje_a * 1.05)]
+            if b_validos.size == 0:
+                continue
+
+            votos_por_b = np.bincount(np.floor(b_validos / paso_b).astype(np.int32))
+            indice_mejor = int(np.argmax(votos_por_b))
+            votos = int(votos_por_b[indice_mejor])
+
+            # Penalizar suavemente las elipses cuyo centro se aleje del centro del disco
+            dist_rel = np.hypot(x0 - cx_ref_esc, y0 - cy_ref_esc) / radio_ref_esc
+            peso_centro = float(np.exp(-0.5 * (dist_rel / sigma_rel) ** 2))
+            puntuacion = votos * peso_centro
+
+            if puntuacion > mejor_puntuacion:
+                mejor_puntuacion = puntuacion
+                b_estimado = (indice_mejor + 0.5) * paso_b
+                mejor_elipse = (
+                    x0 / escala, y0 / escala,
+                    semieje_a / escala, b_estimado / escala,
+                    float(np.degrees(angulo)), votos,
+                )
+
+    return mejor_elipse
+
+
 def dibujarElipse(imagen, elipse, color, grosor=-1):
     """Dibuja una elipse (xc, yc, a, b, angulo, votos) sobre la imagen indicada."""
     if elipse is None:
