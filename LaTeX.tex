@@ -2,6 +2,8 @@
 \usepackage{graphicx} % Required for inserting images
 \usepackage[spanish]{babel}
 \usepackage{float}
+\usepackage[a4paper, margin=2.5cm]{geometry}
+
 
 \title{Memoria VA}
 \author{Juan Sebastián García Rueda}
@@ -156,6 +158,23 @@
     \end{enumerate}
 
     Finalmente, sobre la máscara binaria de la copa obtenida por Otsu se aplica la misma limpieza morfológica en cascada que en el disco (apertura, limpieza de bordes protegiendo el centro, cierre y selección de la componente principal).
+
+    \subsubsection{Extracción de bordes y ajuste de elipses}
+
+    Incluso tras el cierre morfológico, las máscaras obtenidas por Otsu conservan pequeñas muescas provocadas por vasos gruesos y contornos irregulares que se alejan de la forma suave del \textit{ground truth}. Para regularizar ambas estructuras se extrae primero su contorno y después se ajusta una forma geométrica mediante la Transformada de Hough.
+
+    \paragraph{Extracción de bordes binarios frente a Canny.}
+    En lugar de aplicar un detector de bordes en escala de grises como Canny, que requiere ajustar varios umbrales y detecta numerosos bordes falsos procedentes de las venas y la textura de la retina, el contorno de un píxel de grosor se obtiene directamente sobre las máscaras binarias limpias mediante una resta morfológica sencilla (la máscara original menos su erosión con un elemento estructurante $3 \times 3$). De este modo se garantiza un contorno limpio, cerrado y sin ruido interno.
+
+    \paragraph{Hough para elipses frente a alternativas descartadas.}
+    Como primera opción se evaluó la Transformada de Hough para círculos, pero se descartó porque tanto el disco como la copa suelen presentar una forma ligeramente ovalada e inclinada, lo que introducía error al estimar la copa y el CDR. Además, mantener Hough para círculos resultaba redundante, ya que la Transformada de Hough para elipses cubre también ese caso particular al ser capaz de generar círculos cuando ambos semiejes coinciden. Por ello se adoptó una implementación de la Transformada de Hough para elipses que evalúa pares de puntos de borde como extremos candidatos del eje mayor y acumula votos para el semieje menor. También se comparó frente a la función equivalente de \texttt{scikit-image} (\texttt{hough\_ellipse}), que resultó más lenta y propensa a elipses degeneradas en copas pequeñas.
+
+    \paragraph{Estrategia diferenciada para disco y copa.}
+    El ajuste de elipses no se aplica exactamente igual en ambas estructuras debido a sus diferencias anatómicas:
+    \begin{itemize}
+        \item \textbf{Disco (mitad limpia reflejada y prueba en espejo):} cabe la posibilidad de que el lado exterior del disco está deformado por el haz principal de vaso, mientras que el lado orientado hacia el centro del ojo es mucho más regular. Por ello se corta el contorno por su centroide horizontal, se selecciona automáticamente la mitad que mira hacia el centro de la imagen y se refleja simétricamente para guiar la elipse. Además, se añadió una opción de espejo horizontal para validar que el sistema funciona de forma simétrica cuando el disco aparece en el lado opuesto de la imagen.
+        \item \textbf{Copa (contorno completo y ponderación al centro del disco):} en la copa, reflejar solo una mitad consolidaba cualquier desplazamiento residual hacia el lado más claro. Por ello se utiliza el contorno completo sin espejo y se ponderan los votos de Hough según la cercanía del centro candidato al centro de la elipse del disco. Así se penalizan elipses pequeñas desplazadas hacia un extremo cuando un vaso deja una muesca lateral, obteniendo una copa más centrada y estable.
+    \end{itemize}
 
     \subsection{Protocolo de evaluación y métricas}
   
