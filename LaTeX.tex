@@ -52,9 +52,9 @@
 
 \section{Introducción} 
 
-    El glaucoma es una neuropatía óptica crónica y una de las principales causas de pérdida irreversible de visión. Debido a que en sus fases iniciales suele progresar sin síntomas evidentes, el cribado temprano mediante retinografías resulta fundamental para su diagnóstico y seguimiento. En la práctica clínica, uno de los indicadores biométricos más utilizados para evaluar el daño del nervio óptico es el \textit{Cup-to-Disc Ratio} (CDR) vertical, definido como el cociente entre la altura vertical de la copa óptica y la del disco óptico que la contiene. Un valor elevado de este cociente con un mayor riesgo de glaucoma. \\
+    El glaucoma es una neuropatía óptica crónica y una de las principales causas de pérdida irreversible de visión. Debido a que en sus fases iniciales suele progresar sin síntomas evidentes, el cribado temprano mediante retinografías resulta fundamental para su diagnóstico y seguimiento. En la práctica clínica, uno de los indicadores biométricos más utilizados para evaluar el daño del nervio óptico es el \textit{Cup-to-Disc Ratio} (CDR) vertical, definido como el cociente entre la altura vertical de la copa óptica y la del disco óptico que la contiene. Un valor elevado de este cociente se asocia con un mayor riesgo de glaucoma.
   
-    En este contexto, el proyecto aborda el diseño, implementación y evaluación de un sistema de visión por computador en Python para la segmentación automática del disco óptico y la copa óptica en retinografías del conjunto de datos público REFUGE, formado por 50 imágenes RGB equilibradas entre ojos sanos y casos con glaucoma, acompañadas de sus correspondientes máscaras de referencia (\textit{ground truth}). \\
+    En este contexto, el proyecto aborda el diseño, implementación y evaluación de un sistema de visión por computador en Python para la segmentación automática del disco óptico y la copa óptica en retinografías del conjunto de datos público REFUGE, formado por 50 imágenes RGB equilibradas entre ojos sanos y casos con glaucoma, acompañadas de sus correspondientes máscaras de referencia (\textit{ground truth}).
   
     De acuerdo con el planteamiento de la práctica, el trabajo se estructura en torno a cuatro objetivos principales:
     \begin{enumerate}
@@ -66,16 +66,9 @@
     \end{enumerate}
 
 \section{Planteamiento general del método}
-  
-    En lugar de abordar todo el problema sobre la retinografía completa en un único paso, el sistema se descompone en cuatro etapas directamente alineadas con los objetivos de la práctica. Esta estructura permite aislar primero la región de interés (ROI), tratar de forma específica la iluminación y los vasos sanguíneos, y evaluar cada fase de manera independiente:
-  
-    \begin{enumerate} 
-        \item \textbf{Localización del disco óptico y recorte de la ROI:} detección aproximada del centro del disco mediante suavizado Gaussiano sobre una combinación de canales RGB y extracción de una región de interés cuadrada de $600 \times 600$ píxeles centrada en dicho punto.
-        \item \textbf{Segmentación del disco y la copa:} procesado jerárquico en dos fases dentro de la ROI que aprovecha que la copa siempre está contenida en el disco. Primero se corrige la iluminación del canal rojo (\textit{R}) y se segmenta el disco mediante Otsu y filtrado morfológico; después se acondiciona la intensidad dentro del disco (selección de canal, atenuación de vasos y corrección de gradiente) y se segmenta la copa. Por último, se extraen los bordes binarios y se regularizan ambas estructuras mediante el ajuste de elipses con la Transformada de Hough.
-        \item \textbf{Cálculo del CDR vertical:} obtención del cociente copa-disco vertical a partir de las alturas verticales de las segmentaciones finales de la copa y el disco.
-        \item \textbf{Evaluación del sistema:} análisis cuantitativo y cualitativo de cada etapa frente al \textit{ground truth}, comparando las alternativas planteadas sobre un subconjunto de desarrollo y validando la versión final sobre un conjunto de prueba independiente.
-    \end{enumerate}
-  
+
+    En lugar de abordar el problema sobre la retinografía completa en un único paso, el sistema se organiza en una arquitectura secuencial alineada con los cuatro objetivos anteriores. Esta descomposición permite aislar primero la región de interés (ROI), tratar de forma específica los artefactos de iluminación y los vasos sanguíneos, y evaluar cada fase de manera independiente. A continuación se detallan las decisiones y alternativas exploradas en cada etapa.
+
     \subsection{Localización del disco óptico y recorte de la ROI}
 
     Como paso previo al diseño del localizador, se realizó un análisis exploratorio descomponiendo las retinografías en sus canales RGB (Figura~\ref{fig:canales_rgb}). De esta inspección se concluyó que tanto el disco óptico como la copa corresponden a las regiones más brillantes de la imagen, pero cada canal aporta información complementaria: el canal rojo (\textit{R}) separa con mayor claridad el disco óptico completo respecto al fondo de la retina, mientras que el canal verde (\textit{G}) ofrece mayor contraste interno para distinguir la copa frente al anillo neuroretiniano (\textit{rim}).
@@ -99,24 +92,70 @@
             \includegraphics[width=\linewidth]{figuras_memoria/g0021_canal_b.png}
             \par\smallskip\small (c) Canal \textit{B} (azul)
         \end{minipage}
-        \caption{Descomposición en canales RGB de la retinografía \texttt{g0021}. El canal \textit{R} delimita con mayor claridad el disco óptico completo, mientras que los canales \textit{G} y \textit{B} atenúan el \textit{rim} y destacan la palidez central de la copa.}
+        \caption{Descomposición en canales RGB de la retinografía \texttt{g0021}.}
         \label{fig:canales_rgb}
     \end{figure}
 
-    \paragraph{Primera alternativa (descartada): umbralización estadística y centroide.}
-    Inicialmente se planteó localizar la ROI umbralizando directamente la imagen completa mediante un umbral estadístico ($\mathrm{mediana} + k \cdot \sigma$, con $k_r = 2.5$ en el canal \textit{R}), aplicando un cierre morfológico para rellenar vasos y calculando el centroide de la máscara resultante (\texttt{cv2.moments}). Esta estrategia se descartó por dos motivos: los factores fijos $k$ no generalizan ante variaciones de iluminación y contraste entre retinografías, y al sustituirlos por umbralización automática de Otsu sobre la imagen completa, el algoritmo separa el fondo negro exterior del resto del ojo en lugar de aislar el disco óptico.
+    \paragraph{Primera alternativa descartada: umbralización estadística y centroide.}
+    Como primer intento, se probó a detectar directamente las zonas más claras de toda la imagen usando un umbral basado en la mediana y la desviación típica del canal \textit{R} ($\mathrm{mediana} + 2.5 \cdot \sigma$), cerrando 
+    después los huecos dejados por los vasos y recortando la ROI alrededor del centro de la máscara obtenida. Sin embargo, este enfoque se descartó porque un valor fijo no funciona igual en imágenes con distinta iluminación o  
+    contraste. Al intentar hacerlo automático con el método de Otsu sobre la imagen completa tampoco servía, ya que Otsu separaba el borde negro exterior del resto del ojo en lugar de aislar el disco óptico. 
+
 
     \paragraph{Solución adoptada: suavizado Gaussiano y refinamiento de canales.}
-    Para resolver esta limitación se invirtió el orden del flujo: primero se localiza el disco directamente sobre la imagen completa buscando el máximo global tras un suavizado Gaussiano intenso ($\sigma = 50$), que elimina máximos puntuales de brillo y concentra la respuesta en la zona papilar, y a continuación se recorta una ROI cuadrada de $600 \times 600$ píxeles centrada en ese punto (ajustada a los límites de la imagen). En el conjunto \texttt{dev} el disco mide entre 250 y 373 píxeles de diámetro, por lo que una ventana de $600 \times 600$ garantiza margen suficiente para contenerlo íntegramente sin asumir su posición en la imagen (izquierda, centro o derecha).
+    Para resolver esta limitación se invirtió el orden del flujo: primero se localiza el disco directamente sobre la imagen completa buscando el máximo global tras un suavizado Gaussiano intenso ($\sigma = 50$), que elimina máximos puntuales de brillo y concentra la respuesta en la región del disco, y a continuación se recorta una ROI cuadrada de $600 \times 600$ píxeles centrada en ese punto (ajustada a los límites de la imagen). Una ventana de $600 \times 600$ garantiza margen suficiente para contener el disco sin asumir su posición en la imagen (izquierda, centro o derecha).
 
-    Al evaluar el funcionamiento sobre las 40 imágenes de \texttt{dev}, se observó que usar solo \textit{G} o la media $(G + B) / 2$ fallaba de forma severa en \texttt{n0230} debido a un halo verdoso-azulado muy brillante en el borde inferior del campo de visión (FOV). La combinación adoptada, $(G + R) / 2$, exige brillo simultáneo en rojo y verde (tonalidad amarillo-naranja propia del disco óptico), rechazando tanto halos verdoso-azulados como zonas rojizas difusas de la retina y logrando el 100\% de acierto en \texttt{dev} (Figura~\ref{fig:loc_n0230}).
+    A continuación, se observó que usar solo \textit{G} o la media $(G + B) / 2$ fallaba de forma severa en imágenes con un halo verdoso-azulado muy brillante. La combinación adoptada, $(G + R) / 2$, exige brillo simultáneo en rojo y verde (tonalidad amarillo-naranja propia del disco óptico), rechazando tanto halos verdoso-azulados como zonas rojizas difusas de la retina y logrando el 100\% de acierto en el conjunto de desarrollo (\texttt{dev}) (Figura~\ref{fig:loc_n0230}).
 
     \begin{figure}[H]
         \centering
         \includegraphics[width=\textwidth]{figuras_memoria/1_canales_iluminacion_y_roi.png}
-        \caption{Descomposición por canales y localización correcta de la ROI en \texttt{n0230} mediante $(G + R) / 2$ y suavizado Gaussiano ($\sigma = 50$). En los canales \textit{G} y \textit{B} originales se aprecia el halo brillante inferior que confundía a las alternativas descartadas.}
+        \caption{Descomposición por canales y localización correcta de la ROI en \texttt{n0230} mediante $(G + R) / 2$ y suavizado Gaussiano ($\sigma = 50$).}
         \label{fig:loc_n0230}
     \end{figure}
+
+    \subsection{Segmentación del disco y la copa}
+
+    Una vez recortada la ROI de $600 \times 600$ píxeles, la segmentación se realiza en dos fases encadenadas: primero se obtiene la máscara del disco óptico y después, restringiendo la búsqueda únicamente al interior de ese disco, se segmenta la copa.
+
+    \subsubsection{Segmentación del disco óptico}
+
+    La segmentación del disco se basa en el algoritmo de Otsu aplicado sobre el canal rojo (\textit{R}) dentro de la ROI, excluyendo únicamente los píxeles negros exteriores al ojo (máscara del campo de visión, \textit{FOV}). Sin embargo, al probar Otsu aparecieron dos problemas que llevaron a refinar esta fase.
+
+    \paragraph{Corrección de iluminación no uniforme.}
+    En retinografías con un gradiente de luz fuerte de un lado al otro (como \texttt{g0004}, \texttt{n0205} o \texttt{n0148}), una mitad de la retina queda casi tan clara como el disco. Esto hace que el histograma de la ROI tenga tres zonas (retina oscura, retina clara y disco) y que Otsu binario acabe mezclando parte de la retina con el disco. Como la luz de la retina cambia de forma gradual por toda la imagen mientras que el disco es una zona pequeña y brillante, primero calculamos sobre el canal \textit{R} completo un mapa suave de cómo varía esa luz de fondo y se lo restamos a la imagen original. Así toda la retina queda con un brillo parecido y el disco destaca por sí solo. Para estimar dicho fondo se compararon dos técnicas:
+    \begin{itemize}
+        \item \textbf{White Top-Hat morfológico (alternativa rechazada):} estima el fondo mediante una apertura morfológica con un elemento circular más grande que el disco óptico, borrando así este del fondo estimado sin que su brillo contamine los alrededores; al restar ese fondo a la imagen original, solo sobresale el disco. Al aplicarla sobre una imagen reducida (controlando el borde negro exterior) resultó rápida y estable, pero sus resultados fueron peores que los del suavizado Gaussiano normalizado y finalmente se optó por su descarte.
+
+        \item \textbf{Suavizado Gaussiano normalizado al FOV (adoptada):} aplica un desenfoque Gaussiano muy fuerte sobre el canal \textit{R} para quedarse únicamente con la variación lenta de luz, normalizando con la máscara del ojo para que los píxeles negros exteriores no oscurezcan los bordes ni creen halos falsos al restar. Al sustraer este fondo, el disco sobresale limpio sobre una retina uniforme, logrando el mejor comportamiento general.
+    \end{itemize}
+
+    \paragraph{Limpieza morfológica en cascada.}
+    Tras obtener la máscara binaria de Otsu, se aplica una secuencia de cuatro operaciones cuyo orden responde a un motivo concreto:
+    \begin{enumerate}
+        \item \textbf{Apertura ($15 \times 15$):} elimina ruido fino y rompe puentes estrechos entre el disco y zonas claras de la retina.
+        \item \textbf{Limpieza de bordes protegiendo el centro:} borra las manchas pegadas a los 4 bordes de la ROI \textit{antes} del cierre, evitando que el cierre pueda pegarlas al disco. Al probar primero un \texttt{clear\_border} estándar, cuando el disco tocaba un borde se borraba entero (p. ej. en \texttt{n0293} o \texttt{g0021}); por ello se implementó una versión propia que protege siempre la componente conexa que contiene el centro de la ROI.
+        \item \textbf{Cierre ($50 \times 50$):} rellena los huecos internos causados por los vasos sanguíneos y vuelve a unir trozos del disco que un vaso grueso había partido en dos.
+        \item \textbf{Componente principal:} tras el cierre, cuando el disco real ya está reunificado, se conserva únicamente la región blanca de mayor área. Esto elimina pequeños islotes internos que no tocaban los bordes y que distorsionaban el ajuste posterior de la elipse (rescatando imágenes como \texttt{g0029}, \texttt{n0293} y \texttt{n0148}).
+    \end{enumerate}
+
+    \subsubsection{Segmentación de la copa}
+
+    \paragraph{Primera alternativa (descartada): Otsu sobre toda la ROI.}
+    En un primer intento se aplicó Otsu directamente sobre toda la ROI en el canal verde (\textit{G}). Sin embargo, la máscara resultante sobrestimaba mucho la copa e incluía gran parte del anillo neuroretiniano (\textit{rim}). El motivo es que dentro de la ROI conviven tres regiones (fondo de retina, \textit{rim} y copa): al dominar el fondo oscuro, Otsu binario situaba el umbral entre la retina y el disco completo en lugar de separar el \textit{rim} de la copa.
+
+    \paragraph{Enfoque jerárquico: Otsu restringido al interior del disco.}
+    Aprovechando que la copa siempre se encuentra dentro del disco óptico, el cálculo de Otsu pasó a restringirse únicamente a los píxeles pertenecientes a la máscara del disco obtenida en la fase anterior. Al eliminar el fondo exterior de la retina, en el histograma solo compiten dos clases reales (\textit{rim} frente a copa).
+
+    \paragraph{Corrección del desplazamiento lateral mediante preprocesado interno.}
+    Al inspeccionar las segmentaciones resultantes, se observó que la copa quedaba desplazada de forma sistemática hacia el centro del ojo, cuando en el \textit{ground truth} suele estar casi centrada respecto al disco. Este desplazamiento se debía a dos factores: por un lado, el lado del disco que mira hacia el centro del ojo suele ser más claro que el lado opuesto; por otro, los vasos sanguíneos oscuros que atraviesan el lado exterior del disco bajaban artificialmente el umbral de Otsu (haciendo que entrase parte del \textit{rim} más claro como copa) y recortaban el borde donde entran los vasos. Para resolverlo, antes de umbralizar se añadieron tres pasos sobre el interior del disco:
+    \begin{enumerate}
+        \item \textbf{Combinación de canales $(G + B) / 2$:} frente a usar únicamente el canal verde (\textit{G}), combinar verde y azul mejora la separación de la copa, ya que el \textit{rim} anaranjado absorbe más luz azul mientras que la palidez blanquecina de la copa la refleja.
+        \item \textbf{Borrado de vasos en escala de grises antes de Otsu:} se aplica un cierre morfológico en niveles de gris previo a la umbralización para rellenar las venas oscuras con el brillo del tejido vecino, evitando que distorsionen el umbral o recorten el borde exterior.
+        \item \textbf{Eliminación de la rampa lineal de brillo:} debido a la curvatura del ojo y a que la luz no llega por igual a toda la superficie, un lado del disco suele aparecer progresivamente más iluminado que el otro. Para compensarlo, estimamos esa inclinación de brillo dentro del disco y la restamos, dejando ambos lados al mismo nivel base antes de aplicar Otsu.
+    \end{enumerate}
+
+    Finalmente, sobre la máscara binaria de la copa obtenida por Otsu se aplica la misma limpieza morfológica en cascada que en el disco (apertura, limpieza de bordes protegiendo el centro, cierre y selección de la componente principal).
 
     \subsection{Protocolo de evaluación y métricas}
   
@@ -132,7 +171,7 @@
     \begin{itemize} 
         \item \textbf{Localización:} error euclídeo entre el centroide estimado y el centroide real del disco (en píxeles) y porcentaje del área del disco contenida dentro de la ROI. 
         \item \textbf{Solapamiento de región:} índice de Dice, intersección sobre unión (IoU), precisión (penaliza la sobresegmentación) y sensibilidad (penaliza la subsegmentación). 
-        \item \textbf{Precisión en frontera:} calculadas mediante la transformada de distancia euclídea entre contornos, incluyendo la distancia simétrica media (\textit{ASSD}), la distancia de Hausdorff 
+        \item \textbf{Precisión en frontera:} métricas calculadas mediante la transformada de distancia euclídea entre contornos, incluyendo la distancia simétrica media (\textit{ASSD}), la distancia de Hausdorff 
         (\textit{HD} y su percentil 95, \textit{HD95}) y el \textit{Boundary F1-score} (\textit{BF-score}) con tolerancia de 5 píxeles. 
         \item \textbf{Estimación clínica del CDR:} error absoluto medio (\textit{MAE}) del CDR vertical frente al valor de referencia, sesgo medio y capacidad de discriminación entre ojos normales y con 
         glaucoma (correlación de Pearson $r$ y área bajo la curva ROC).
