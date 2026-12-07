@@ -23,7 +23,7 @@ from visualizacion import crearFiguras, imprimirGuiaMetricas, imprimirSeccion, i
 
 # --- Configuración general ---
 
-RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0001.jpg"
+RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0007.jpg"
 CARPETA_MASCARAS = "./VA_P2_Public_Dataset/Masks"
 CARPETA_SALIDA = "ejecuciones"
 ETIQUETA_METODO = "otsu2_gauss_fov_copa_sin_sesgo_hough"
@@ -39,7 +39,7 @@ TOLERANCIA_FRONTERA_PX = 5.0  # Tolerancia (px) para el Boundary F1-score (BF-sc
 
 # Parámetros específicos para corregir el sesgo temporal de la copa
 CANAL_COPA = "GB"             # Canal para la copa: "G", "B" o "GB" (media de G y B)
-TAM_CIERRE_VASOS = 25         # Cierre morfológico en grises antes de Otsu para borrar venas (0 = desactivado)
+TAM_CIERRE_VASOS = 60         # Cierre morfológico en grises antes de Otsu para borrar venas (0 = desactivado)
 QUITAR_RAMPA_COPA = True      # Resta un plano lineal en el disco para igualar brillo izq-der
 ESPEJO_COPA = False           # False = Hough usa el contorno completo de la copa sin reflejar
 USAR_HOUGH_CENTRO_COPA = True # True = usa houghElipsePonderadaCentro; False = usa houghElipse normal
