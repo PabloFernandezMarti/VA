@@ -185,7 +185,7 @@ def crearFiguraCopaOtsu(loc, otsu, config):
     ejes[0, 3].imshow(otsu["roi_copa_preparada"], cmap="gray")
     ejes[0, 3].set_title(titulo_prep, fontsize=10)
 
-    # Fila 2: umbralización Otsu, limpieza morfológica y comparación contra GT
+    # Fila 2: umbralización Otsu, limpieza morfológica (con Convex Hull si está activo) y comparación contra GT
     ejes[1, 0].imshow(otsu["mascara_g"], cmap="gray", vmin=0, vmax=1)
     ejes[1, 0].set_title(f"Otsu Copa (umbral={otsu['umbral_g']:.0f})", fontsize=10)
 
@@ -193,11 +193,16 @@ def crearFiguraCopaOtsu(loc, otsu, config):
     ejes[1, 1].set_title(f"Apertura ({config['tam_apertura']}px) + limpiarBordes", fontsize=10)
 
     ejes[1, 2].imshow(otsu["cierre_g"], cmap="gray", vmin=0, vmax=1)
-    ejes[1, 2].set_title(f"Cierre ({config['tam_cierre']}px) + comp. principal", fontsize=10)
+    if config.get("usar_convex_hull_copa", False):
+        titulo_final_copa = "Envolvente convexa (Convex Hull)"
+    else:
+        titulo_final_copa = f"Cierre ({config['tam_cierre']}px) + comp. principal"
+    ejes[1, 2].set_title(titulo_final_copa, fontsize=10)
 
     ejes[1, 3].imshow(comparacion_otsu)
     ejes[1, 3].set_title("Comparación Otsu (Disco + Copa) vs GT", fontsize=10)
-    anadirLeyenda(ejes[1, 3], "Pred. Disco (Otsu R)", f"Pred. Copa (Otsu {canal})")
+    etiqueta_copa_leyenda = f"Pred. Copa (Convex Hull {canal})" if config.get("usar_convex_hull_copa", False) else f"Pred. Copa (Otsu {canal})"
+    anadirLeyenda(ejes[1, 3], "Pred. Disco (Otsu R)", etiqueta_copa_leyenda)
 
     return finalizarFigura(figura, ejes)
 
@@ -394,6 +399,152 @@ def imprimirGuiaMetricas(tolerancia_px=5.0):
         print(f"      - Qué mide : {mide}")
         print(f"      - Uso      : {uso}")
         print(f"      - Datos    : {datos}")
+
+
+# --- Visualización específica de Variante 2 (Perfiles radiales RGB) ---
+
+def crearFiguraPerfilesRadialesCopa(loc, hough_disco, copa_radial, config):
+    """Figura 3 (V2): radios sobre el disco y gráficas de intensidad RGB/GB a lo largo del radio."""
+    roi_rgb = loc["roi_rgb"]
+    perfiles = copa_radial["perfiles"]
+    elipse_disco = hough_disco["elipse_disco"]
+    elipse_copa = copa_radial["elipse_copa"]
+    ratio_med = copa_radial["ratio_mediana"]
+
+    figura, ejes = plt.subplots(2, 2, figsize=(16, 11), num="3. Detección de Copa por Perfiles Radiales RGB (V2)")
+
+    # Panel 1: ROI con los radios trazados en la mitad limpia, puntos detectados y elipses
+    eje_img = ejes[0, 0]
+    img_radios = roi_rgb.copy()
+    contornos_gt_copa, _ = cv2.findContours(loc["roi_gt_copa"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(img_radios, contornos_gt_copa, -1, (0, 255, 0), 2)
+    dibujarElipse(img_radios, elipse_disco, (255, 255, 0), grosor=2)
+    dibujarElipse(img_radios, elipse_copa, (0, 255, 255), grosor=3)
+    eje_img.imshow(img_radios)
+
+    if elipse_disco is not None:
+        xc, yc = elipse_disco[0], elipse_disco[1]
+        for perfil in perfiles:
+            eje_img.plot([xc, perfil["x_fin"]], [yc, perfil["y_fin"]], color="white", lw=1.0, alpha=0.65)
+            eje_img.scatter([perfil["x_copa"]], [perfil["y_copa"]], c="cyan", s=28, edgecolors="black", linewidths=0.5, zorder=5)
+        eje_img.scatter([xc], [yc], c="yellow", s=90, marker="*", edgecolors="black", zorder=6)
+
+    eje_img.set_title(
+        f"Radios en mitad {copa_radial['lado_radios']} ({len(perfiles)} radios) | "
+        f"Ratio copa/disco = {ratio_med:.3f}",
+        fontsize=10,
+    )
+    anadirLeyenda(eje_img, "Elipse Disco", "Copa Radial RGB")
+    eje_img.axis("off")
+
+    if not perfiles:
+        for eje in (ejes[0, 1], ejes[1, 0], ejes[1, 1]):
+            eje.axis("off")
+        figura.tight_layout()
+        return figura
+
+    r_norm = perfiles[0]["r_norm"]
+
+    # Panel 2: Perfil mediano de R, G y B sin venas a lo largo del radio normalizado
+    eje_rgb = ejes[0, 1]
+    med_r = np.median([p["R_limpio"] for p in perfiles], axis=0)
+    med_g = np.median([p["G_limpio"] for p in perfiles], axis=0)
+    med_b = np.median([p["B_limpio"] for p in perfiles], axis=0)
+
+    eje_rgb.axvspan(0.78, 0.92, color="orange", alpha=0.18, label="Zona estable del rim (0.78–0.92)")
+    eje_rgb.plot(r_norm, med_r, color="red", lw=2.2, label="Canal R (sin venas)")
+    eje_rgb.plot(r_norm, med_g, color="green", lw=2.2, label="Canal G (sin venas)")
+    eje_rgb.plot(r_norm, med_b, color="blue", lw=2.2, label="Canal B (sin venas)")
+    eje_rgb.axvline(ratio_med, color="darkcyan", ls="--", lw=2.0, label=f"Borde copa detectado ({ratio_med:.2f})")
+    eje_rgb.set_title("Patrón radial RGB mediano (centro del disco = 0 → borde = 1)", fontsize=10)
+    eje_rgb.set_xlabel("Radio normalizado (r / R_disco)")
+    eje_rgb.set_ylabel("Intensidad (0–255)")
+    eje_rgb.set_xlim(0.0, 1.0)
+    eje_rgb.grid(True, alpha=0.3)
+    eje_rgb.legend(loc="lower left", fontsize=8)
+
+    # Panel 3: Curvas (G+B)/2 de todos los radios individuales y su mediana
+    eje_gb = ejes[1, 0]
+    med_gb = np.median([p["GB_limpio"] for p in perfiles], axis=0)
+    eje_gb.axvspan(0.78, 0.92, color="orange", alpha=0.18, label="Zona estable del rim")
+    for perfil in perfiles:
+        eje_gb.plot(r_norm, perfil["GB_limpio"], color="steelblue", lw=1.0, alpha=0.45)
+        eje_gb.scatter([perfil["radio_rel"]], [perfil["umbral"]], color="darkcyan", s=18, alpha=0.7)
+    eje_gb.plot(r_norm, med_gb, color="navy", lw=2.5, label="Mediana (G+B)/2")
+    eje_gb.axvline(ratio_med, color="darkcyan", ls="--", lw=2.0, label=f"Mediana corte ({ratio_med:.2f})")
+    eje_gb.set_title("Perfiles individuales (G+B)/2 y corte desde el rim hacia el centro", fontsize=10)
+    eje_gb.set_xlabel("Radio normalizado (r / R_disco)")
+    eje_gb.set_ylabel("Intensidad (G + B) / 2")
+    eje_gb.set_xlim(0.0, 1.0)
+    eje_gb.grid(True, alpha=0.3)
+    eje_gb.legend(loc="lower left", fontsize=8)
+
+    # Panel 4: Ejemplo de efecto del cierre 1D sobre el radio más afectado por venas
+    eje_venas = ejes[1, 1]
+    mas_venas = max(perfiles, key=lambda p: float(np.max(p["G_limpio"] - p["G"])))
+    gb_crudo = 0.5 * (mas_venas["G"] + mas_venas["B"])
+    eje_venas.plot(r_norm, gb_crudo, color="gray", lw=1.5, ls=":", label="Perfil (G+B)/2 original (con venas)")
+    eje_venas.plot(r_norm, mas_venas["GB_limpio"], color="teal", lw=2.2, label=f"Tras cierre 1D ({config.get('tam_cierre_1d', 11)} muestras)")
+    eje_venas.axhline(mas_venas["nivel_rim"], color="orange", ls="--", lw=1.3, label=f"Nivel estable rim ({mas_venas['nivel_rim']:.0f})")
+    eje_venas.axhline(mas_venas["umbral"], color="crimson", ls="-.", lw=1.3, label=f"Umbral corte ({mas_venas['umbral']:.0f})")
+    eje_venas.axvline(mas_venas["radio_rel"], color="darkcyan", ls="--", lw=1.8, label=f"Corte en este radio ({mas_venas['radio_rel']:.2f})")
+    eje_venas.set_title(f"Efecto del cierre 1D y umbral (radio a {mas_venas['angulo_deg']:.0f}°)", fontsize=10)
+    eje_venas.set_xlabel("Radio normalizado (r / R_disco)")
+    eje_venas.set_ylabel("Intensidad (G + B) / 2")
+    eje_venas.set_xlim(0.0, 1.0)
+    eje_venas.grid(True, alpha=0.3)
+    eje_venas.legend(loc="lower left", fontsize=8)
+
+    figura.tight_layout()
+    return figura
+
+
+def crearFiguraValidacionFronterasV2(loc, otsu_disco, hough_disco, copa_radial, metricas_otsu_disco, metricas_final):
+    """Figura 5 (V2): error de frontera en píxeles para Disco (Otsu y Hough) y Copa (Radial RGB)."""
+    if metricas_final is None:
+        return None
+
+    roi_rgb = loc["roi_rgb"]
+    figura, ejes = plt.subplots(1, 3, figsize=(19, 6), num="5. Validación de fronteras (V2 - Error en píxeles)")
+    paneles = [
+        (ejes[0], otsu_disco["cierre_r"], loc["roi_gt_disco"], metricas_otsu_disco["disco"], "Disco — Otsu (Cierre)"),
+        (ejes[1], hough_disco["mascara_elip_r"], loc["roi_gt_disco"], metricas_final["disco"], "Disco — Hough Elipses"),
+        (ejes[2], copa_radial["mascara_copa"], loc["roi_gt_copa"], metricas_final["copa"], "Copa — Perfiles Radiales RGB"),
+    ]
+    mapa_color_ref = None
+    for eje, pred_roi, gt_roi, metrica, titulo in paneles:
+        puntos = dibujarPanelFrontera(eje, roi_rgb, pred_roi, gt_roi, metrica, titulo, error_max=40.0)
+        if puntos is not None:
+            mapa_color_ref = puntos
+        eje.axis("off")
+
+    figura.tight_layout(rect=[0, 0, 0.93, 1])
+    if mapa_color_ref is not None:
+        eje_barra = figura.add_axes([0.94, 0.15, 0.015, 0.7])
+        barra_color = figura.colorbar(mapa_color_ref, cax=eje_barra)
+        barra_color.set_label("Distancia a frontera GT (píxeles)")
+
+    return figura
+
+
+def crearFigurasV2(img_rgb, loc, otsu_disco, hough_disco, copa_radial, metricas_otsu_disco=None, metricas_final=None, config=None):
+    """Construye las 5 figuras del flujo de la Variante 2 (Disco + Perfiles Radiales RGB de Copa)."""
+    config = config or {}
+    hough_comb = {
+        "elipse_disco": hough_disco["elipse_disco"],
+        "elipse_copa": copa_radial["elipse_copa"],
+        "mascara_elip_r": hough_disco["mascara_elip_r"],
+        "mascara_elip_g": copa_radial["mascara_copa"],
+    }
+    return {
+        "1_canales_iluminacion_y_roi.png": crearFiguraCanalesYRoi(img_rgb, loc, config),
+        "2_segmentacion_disco_otsu.png": crearFiguraDiscoOtsu(loc, otsu_disco, config),
+        "3_perfiles_radiales_rgb_copa.png": crearFiguraPerfilesRadialesCopa(loc, hough_disco, copa_radial, config),
+        "4_resultado_vs_gt.png": crearFiguraHoughVsGt(loc, hough_comb),
+        "5_validacion_fronteras.png": crearFiguraValidacionFronterasV2(
+            loc, otsu_disco, hough_disco, copa_radial, metricas_otsu_disco, metricas_final,
+        ),
+    }
 
 
 # --- Orquestador de figuras ---

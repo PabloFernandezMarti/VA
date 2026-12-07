@@ -9,6 +9,7 @@ from auxiliares import (
     componentePrincipal,
     corregirIluminacionGaussFov,
     dibujarElipse,
+    envolventeConvexaMascara,
     extraerBordesBinarios,
     guardarEjecucion,
     houghElipse,
@@ -26,7 +27,7 @@ from visualizacion import crearFiguras, imprimirGuiaMetricas, imprimirSeccion, i
 RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0007.jpg"
 CARPETA_MASCARAS = "./VA_P2_Public_Dataset/Masks"
 CARPETA_SALIDA = "ejecuciones"
-ETIQUETA_METODO = "otsu2_gauss_fov_copa_sin_sesgo_hough"
+ETIQUETA_METODO = "v1_otsu_convex_hull_hough"
 
 ESPEJO_HORIZONTAL = False     # Simula un ojo reflejado (disco en el lado opuesto)
 SIGMA_GAUSS = 50              # Suavizado para localizar el brillo máximo del disco
@@ -37,13 +38,15 @@ TAM_APERTURA = 15
 TAM_CIERRE = 50
 TOLERANCIA_FRONTERA_PX = 5.0  # Tolerancia (px) para el Boundary F1-score (BF-score)
 
-# Parámetros específicos para corregir el sesgo temporal de la copa
-CANAL_COPA = "GB"             # Canal para la copa: "G", "B" o "GB" (media de G y B)
-TAM_CIERRE_VASOS = 60         # Cierre morfológico en grises antes de Otsu para borrar venas (0 = desactivado)
-QUITAR_RAMPA_COPA = True      # Resta un plano lineal en el disco para igualar brillo izq-der
-ESPEJO_COPA = False           # False = Hough usa el contorno completo de la copa sin reflejar
-USAR_HOUGH_CENTRO_COPA = True # True = usa houghElipsePonderadaCentro; False = usa houghElipse normal
-SIGMA_CENTRO_COPA = 0.25      # Anchura del peso por cercanía al centro del disco (en radios de disco)
+# Parámetros específicos para la copa (Variante 1: Otsu + Convex Hull + Hough)
+CANAL_COPA = "GB"                # Canal para la copa: "G", "B" o "GB" (media de G y B)
+TAM_CIERRE_VASOS = 60            # Cierre morfológico en grises antes de Otsu para borrar venas (0 = desactivado)
+QUITAR_RAMPA_COPA = True         # Resta un plano lineal en el disco para igualar brillo izq-der
+USAR_CONVEX_HULL_COPA = True     # Aplica envolvente convexa (Convex Hull) sobre la máscara del 2º Otsu
+CONVEX_HULL_SOBRE_APERTURA = True # True = envuelve todos los trozos tras apertura (rescata copas partidas por venas)
+ESPEJO_COPA = False              # False = Hough usa el contorno completo de la copa sin reflejar
+USAR_HOUGH_CENTRO_COPA = True    # True = usa houghElipsePonderadaCentro; False = usa houghElipse normal
+SIGMA_CENTRO_COPA = 0.25         # Anchura del peso por cercanía al centro del disco (en radios de disco)
 
 
 # --- Paso 1: corrección de iluminación, localización y recorte de ROI ---
@@ -96,7 +99,9 @@ def localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, sigma_gauss=SIGMA_GAUSS, t
 
 def segmentarOtsuDosEtapas(roi_r, roi_g, roi_b, tam_apertura=TAM_APERTURA, tam_cierre=TAM_CIERRE,
                            centro_roi=None, roi_fov=None, canal_copa=CANAL_COPA,
-                           tam_cierre_vasos=TAM_CIERRE_VASOS, quitar_rampa_copa=QUITAR_RAMPA_COPA):
+                           tam_cierre_vasos=TAM_CIERRE_VASOS, quitar_rampa_copa=QUITAR_RAMPA_COPA,
+                           usar_convex_hull_copa=USAR_CONVEX_HULL_COPA,
+                           convex_hull_sobre_apertura=CONVEX_HULL_SOBRE_APERTURA):
     """Segmenta primero el disco en canal R corregido y luego la copa dentro del disco."""
     kernel_apertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tam_apertura, tam_apertura))
     kernel_cierre = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tam_cierre, tam_cierre))
@@ -124,7 +129,14 @@ def segmentarOtsuDosEtapas(roi_r, roi_g, roi_b, tam_apertura=TAM_APERTURA, tam_c
     apertura_g_sin_limpiar = cv2.morphologyEx(mascara_g, cv2.MORPH_OPEN, kernel_apertura)
     apertura_g = limpiarBordes(apertura_g_sin_limpiar, centro_roi=centro_roi)
     cierre_g_sin_filtrar = cv2.morphologyEx(apertura_g, cv2.MORPH_CLOSE, kernel_cierre)
-    cierre_g = componentePrincipal(cierre_g_sin_filtrar)
+    cierre_g_base = componentePrincipal(cierre_g_sin_filtrar)
+
+    # Variante 1: aplicar envolvente convexa (Convex Hull) recortada al disco para rellenar mordiscos de venas
+    if usar_convex_hull_copa:
+        base_hull = apertura_g if convex_hull_sobre_apertura else cierre_g_base
+        cierre_g = envolventeConvexaMascara(base_hull, mascara_limite=cierre_r)
+    else:
+        cierre_g = cierre_g_base
 
     return {
         "umbral_r": umbral_r,
@@ -145,6 +157,7 @@ def segmentarOtsuDosEtapas(roi_r, roi_g, roi_b, tam_apertura=TAM_APERTURA, tam_c
         "apertura_g_sin_limpiar": apertura_g_sin_limpiar,
         "apertura_g": apertura_g,
         "cierre_g_sin_filtrar": cierre_g_sin_filtrar,
+        "cierre_g_base": cierre_g_base,
         "cierre_g": cierre_g,
     }
 
@@ -212,7 +225,8 @@ def imprimirResumen(nombre_img, loc, otsu, hough, metricas_loc, metricas_otsu, m
     print(f"  * Segmentación Disco  : Otsu en R corregido (FOV) -> Apertura ({TAM_APERTURA}px) -> limpiarBordes -> Cierre ({TAM_CIERRE}px) -> componentePrincipal")
     print(
         f"  * Preprocesado Copa   : Canal = {CANAL_COPA} | Cierre grises sin venas = {TAM_CIERRE_VASOS}px | "
-        f"Quitar rampa lineal = {QUITAR_RAMPA_COPA}"
+        f"Quitar rampa lineal = {QUITAR_RAMPA_COPA} | Convex Hull = {USAR_CONVEX_HULL_COPA} "
+        f"({'sobre apertura' if CONVEX_HULL_SOBRE_APERTURA else 'sobre cierre'})"
     )
     print(
         f"  * Ajuste Hough        : Disco = mitad {hough['lado_guia']} reflejada | "
@@ -261,11 +275,13 @@ def imprimirResumen(nombre_img, loc, otsu, hough, metricas_loc, metricas_otsu, m
     )
 
     print()
+    etiqueta_otsu = "Otsu + Convex Hull" if USAR_CONVEX_HULL_COPA else "Otsu (cierre)"
     filas_seg = []
     for idx_est, (clave_est, nombre_est) in enumerate([("disco", "Disco"), ("copa", "Copa")]):
         if idx_est > 0:
             filas_seg.append(None)  # Línea divisoria entre Disco y Copa
-        for met, nombre_m in [(metricas_otsu, "Otsu (cierre)"), (metricas_hough, "Hough Elipses")]:
+        nombre_etapa = etiqueta_otsu if clave_est == "copa" else "Otsu (cierre)"
+        for met, nombre_m in [(metricas_otsu, nombre_etapa), (metricas_hough, "Hough Elipses")]:
             m = met[clave_est]
             filas_seg.append([
                 f"{nombre_est} - {nombre_m}",
@@ -325,6 +341,8 @@ def main():
         canal_copa=CANAL_COPA,
         tam_cierre_vasos=TAM_CIERRE_VASOS,
         quitar_rampa_copa=QUITAR_RAMPA_COPA,
+        usar_convex_hull_copa=USAR_CONVEX_HULL_COPA,
+        convex_hull_sobre_apertura=CONVEX_HULL_SOBRE_APERTURA,
     )
 
     # 4. Paso 3: bordes binarios y ajuste de elipses con Transformada de Hough
@@ -359,6 +377,7 @@ def main():
         "canal_copa": CANAL_COPA,
         "tam_cierre_vasos": TAM_CIERRE_VASOS,
         "quitar_rampa_copa": QUITAR_RAMPA_COPA,
+        "usar_convex_hull_copa": USAR_CONVEX_HULL_COPA,
     }
     figuras = crearFiguras(img_rgb, loc, otsu, hough, metricas_otsu, metricas_hough, config=config_vis)
 
@@ -372,6 +391,8 @@ def main():
         "canal_copa": CANAL_COPA,
         "tam_cierre_vasos": TAM_CIERRE_VASOS,
         "quitar_rampa_copa": QUITAR_RAMPA_COPA,
+        "usar_convex_hull_copa": USAR_CONVEX_HULL_COPA,
+        "convex_hull_sobre_apertura": CONVEX_HULL_SOBRE_APERTURA,
         "espejo_copa": ESPEJO_COPA,
         "usar_hough_centro_copa": USAR_HOUGH_CENTRO_COPA,
         "sigma_centro_copa": SIGMA_CENTRO_COPA,

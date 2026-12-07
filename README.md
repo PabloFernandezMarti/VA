@@ -138,31 +138,62 @@ Al evaluar la versión anterior sobre las 40 imágenes de `dev` aparecieron **3 
 - **Refactorización modular y ampliación de figuras:** el borrador se dividió en tres módulos —`main_borrador.py` (configuración y flujo principal), `auxiliares_borrador.py` (preprocesado, Otsu, morfología y Hough) y `visualizacion_borrador.py` (las 6 figuras con todos los pasos intermedios: los 3 canales RGB y mapa de localización en la Fig. 1, cada etapa morfológica del disco en la Fig. 2, preprocesado anti-sesgo de la copa con el plano ajustado y su pendiente en la Fig. 3, y bordes completos antes de Hough en la Fig. 4).
 - **Resultado sobre `dev` (`40` imágenes, guardado en `ejecuciones_borrador/`):** el sesgo horizontal de la copa en Hough se reduce casi a la mitad (**`+39.9 px → +21.7 px`**, mediana `+41.5 → +23.5 px`; glaucoma `+14.1 px`, normales `+29.2 px`), el **Dice medio de Copa en Hough sube a `0.658` (mediana `0.662`)** (`Glaucoma: 0.686 / med 0.706`; `Normales: 0.630 / med 0.637`) y el **CDR MAE baja a `0.0872` en Hough (`0.0682` en Otsu)**, manteniendo intacto el rendimiento del disco (`0.860`, mediana `0.893`).
 
+### 6.5. Consolidación modular, legibilidad y ponderación por centro en Hough (`houghElipsePonderadaCentro`)
+- **Consolidación de arquitectura y formato de consola:** se promovió la estructura modular definitiva (`auxiliares.py`, `visualizacion.py`, `metricas.py` y `evaluar.py`), refactorizando nombres de variables al español y simplificando comentarios. Además, se añadió en `visualizacion.py` un sistema unificado de informes por terminal (`imprimirSeccion`, `imprimirTabla`, `imprimirGuiaMetricas`) dividido en secciones claras (operaciones aplicadas, datos extraídos, métricas de localización/segmentación, CDR con alturas y guía explicativa de cada métrica).
+- **Hough ponderado por cercanía al centro del disco (`houghElipsePonderadaCentro`):** en lugar de restringir de forma rígida la posición de la copa, se añadió una variante de Hough que pondera los votos de cada elipse candidata de la copa por una campana gaussiana centrada en `elipse_disco` y escalada a su radio medio $R_{\text{disco}}$:
+  $$\text{puntuación} = \text{votos} \times \exp\!\left(-\frac{1}{2}\left(\frac{d_{\text{rel}}}{\sigma}\right)^2\right), \qquad \sigma = 0.25$$
+  - **Efecto observado en `dev`:** cuando el contorno de Otsu es irregular (`g0001`, `g0014`), desempata a favor de candidatas centradas subiendo el Dice medio de copa a **`0.685` (mediana `0.704`)** y bajando el CDR MAE a **`0.0754`**, con mejoras tanto en normales (`0.662`) como en glaucoma (`0.708`).
+  - **Contraste con ponderar *antes* de Otsu (descartado):** aplicar la campana gaussiana sobre la imagen de intensidad antes de Otsu ayuda ligeramente en ojos normales, pero encoge las copas grandes de glaucoma (`Dice glaucoma: 0.686 → 0.621`, `CDR MAE: 0.0872 → 0.1156`), por lo que se descartó.
+
+### 6.6. Dos variantes metodológicas para la copa (`main_v1.py` y `main_v2.py`)
+Manteniendo intacta toda la detección y segmentación del disco, se implementaron dos variantes diferenciadas para la copa (evaluables ambas desde `evaluar.py --version v1|v2`):
+
+1. **Variante 1 (`main_v1.py`) — Cierre vascular ampliado + Envolvente Convexa (*Convex Hull*) sobre el 2º Otsu:**
+   - **Hipótesis:** el 2º Otsu presenta precisión muy alta (`~0.91`), pero baja sensibilidad (`~0.56`) porque los vasos gruesos muerden concavidades o dividen la copa en fragmentos. Anatómicamente la copa es convexa, por lo que toda concavidad profunda es un artefacto vascular.
+   - **Cambios:** subida del cierre morfológico previo para vasos a `TAM_CIERRE_VASOS = 60` (por recomendación docente; también se exploró y descartó un borrador de mapa de densidad vascular con Black-Hat) y aplicación de `envolventeConvexaMascara` (`cv2.convexHull` sobre `apertura_g`, recortada al disco) antes de `houghElipsePonderadaCentro`.
+   - **Resultado en `dev` (`40` imgs):** Copa Otsu + Convex Hull alcanza `Dice = 0.675 (med 0.674)` y `CDR MAE = 0.0735 (med 0.0718)`; tras Hough ponderado obtiene **`Dice = 0.682 (med 0.692)`**, `ASSD = 25.3 / HD95 = 46.8 px` y **`CDR MAE = 0.0777 (med 0.0745)`** (`Normales: 0.657`, `Glaucoma: 0.707`).
+
+2. **Variante 2 (`main_v2.py`) — Perfiles radiales RGB en la mitad limpia (sin Otsu para la copa):**
+   - **Hipótesis:** en lugar de umbralizar en 2D (sensible a venas nasales y gradientes de iluminación), a lo largo de radios que parten del centro del disco hacia la mitad limpia (temporal) existe un patrón cromático RGB claro: dentro de la copa `R, G, B` son altos; al entrar en el *rim*, `G` y `B` caen fuerte mientras `R` se mantiene alto, estabilizándose en una meseta del *rim* antes del borde del disco.
+   - **Mecanismo (`detectarCopaPerfilesRadiales` en `auxiliares.py`):**
+     1. Fija el centro de la copa en el centro de `elipse_disco` (ya obtenido de la mitad limpia).
+     2. Muestrea `9` radios hacia el centro del ojo en `±80°` (evitando las arcadas vasculares en `±90°`).
+     3. Aplica un cierre morfológico 1D (`11` muestras) + suavizado con *padding* de borde sobre `R, G, B` para rellenar los valles estrechos de las venas.
+     4. Lee `(G + B) / 2` **desde la zona estable del *rim* (`0.78–0.92 · R_disco`) hacia el centro** hasta cruzar `nivel_rim + 0.30 · (nivel_copa - nivel_rim)`, evitando falsos cortes por venas internas.
+     5. Toma la **mediana** de los ratios `r_copa / R_disco` entre radios y construye la elipse de la copa concéntrica con `elipse_disco`.
+   - **Visualización añadida (`visualizacion.py` → `crearFigurasV2`):** nueva figura `3_perfiles_radiales_rgb_copa.png` con los radios y cortes sobre la ROI, las curvas medianas `R, G, B`, todos los perfiles individuales `(G+B)/2` y el efecto del cierre 1D tapando venas.
+   - **Resultado en `dev` (`40` imgs):** elimina prácticamente el sesgo horizontal (`+39.9 px → +5.1 px`), dispara el rendimiento en ojos normales (`0.630 → 0.795`) y logra **`Copa Dice = 0.757` (mediana `0.792`)**, **`ASSD = 21.2 / HD95 = 36.8 px`** y `CDR MAE = 0.0880` (**mediana `0.0736`**) (`Glaucoma: 0.718`).
+
 ---
 
 ## 7. Evolución cuantitativa sobre `dev` (40 imágenes)
 
-| Versión del método (`dev`, 40 imágenes) | Disco Otsu Dice (`med`) | Disco Hough Dice (`med`) | Disco Hough ASSD / HD95 | Copa Hough Dice (`med`) | CDR MAE Hough (`med`) | Fallos (`Dice=0`) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Base: Otsu 2 etapas + `clear_border` + Hough | `0.768` (`0.852`) | `0.767` (`0.853`) | — | `0.535` (`0.588`) | `0.3057` (`0.1148`) | 4 disco / 4 copa |
-| + `limpiarBordes` protegiendo `centro_roi` | `0.818` (`0.852`) | `0.774` (`0.853`) | `32.5` / `66.1 px` | `0.595` (`0.603`) | `0.2917` (`0.1100`) | 3 disco / 0 copa |
-| + Corrección iluminación **White Top-Hat** *(alt.)* | `0.843` (`0.853`) | `0.839` (`0.854`) | `23.0` / `48.6 px` | `0.596` (`0.584`) | `0.1234` (`0.1139`) | **0** |
-| + Corrección iluminación **Gauss FOV** (`σ=150`) | `0.855` (`0.874`) | `0.837` (`0.873`) | `24.1` / `51.8 px` | `0.603` (`0.601`) | `0.1211` (`0.1201`) | **0** |
-| `main.py`: + `componentePrincipal` | `0.858` (`0.883`) | `0.860` (`0.893`) | `19.6` / `38.9 px` | `0.599` (`0.601`) | `0.1193` (`0.1149`) | **0** |
-| **Borrador (`main_borrador.py`): copa `GB` + sin vasos + sin rampa + sin espejo** | **`0.858` (`0.883`)** | **`0.860` (`0.893`)** | **`19.6` / `38.9 px`** | **`0.658` (`0.662`)** | **`0.0872` (`0.0828`)** | **0** |
+| Versión del método (`dev`, 40 imágenes) | Disco Otsu Dice (`med`) | Disco Hough Dice (`med`) | Disco Hough ASSD / HD95 | Copa Final Dice (`med`) | Copa ASSD / HD95 | CDR MAE (`med`) | Fallos (`Dice=0`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Base: Otsu 2 etapas + `clear_border` + Hough | `0.768` (`0.852`) | `0.767` (`0.853`) | — | `0.535` (`0.588`) | — | `0.3057` (`0.1148`) | 4 disco / 4 copa |
+| + `limpiarBordes` protegiendo `centro_roi` | `0.818` (`0.852`) | `0.774` (`0.853`) | `32.5` / `66.1 px` | `0.595` (`0.603`) | — | `0.2917` (`0.1100`) | 3 disco / 0 copa |
+| + Corrección iluminación **White Top-Hat** *(alt.)* | `0.843` (`0.853`) | `0.839` (`0.854`) | `23.0` / `48.6 px` | `0.596` (`0.584`) | — | `0.1234` (`0.1139`) | **0** |
+| + Corrección iluminación **Gauss FOV** (`σ=150`) | `0.855` (`0.874`) | `0.837` (`0.873`) | `24.1` / `51.8 px` | `0.603` (`0.601`) | — | `0.1211` (`0.1201`) | **0** |
+| + `componentePrincipal` | `0.858` (`0.883`) | `0.860` (`0.893`) | `19.6` / `38.9 px` | `0.599` (`0.601`) | — | `0.1193` (`0.1149`) | **0** |
+| Copa `GB` + sin vasos (`25px`) + sin rampa + sin espejo | `0.858` (`0.883`) | `0.860` (`0.893`) | `19.6` / `38.9 px` | `0.658` (`0.662`) | `27.3` / `52.4 px` | `0.0872` (`0.0828`) | **0** |
+| + `houghElipsePonderadaCentro` (`σ=0.25·R`, vasos `25px`) | `0.858` (`0.883`) | `0.860` (`0.893`) | `19.6` / `38.9 px` | `0.685` (`0.704`) | `25.3` / — | **`0.0754`** | **0** |
+| **Variante 1 (`main_v1.py`): + `Convex Hull` + vasos `60px`** | `0.858` (`0.883`) | `0.860` (`0.893`) | `19.6` / `38.9 px` | `0.682` (`0.692`) | `25.3` / `46.8 px` | `0.0777` (`0.0745`) | **0** |
+| **Variante 2 (`main_v2.py`): Perfiles radiales RGB (mitad limpia)** | `0.858` (`0.883`) | **`0.860` (`0.893`)** | **`19.6` / `38.9 px`** | **`0.757` (`0.792`)** | **`21.2` / `36.8 px`** | `0.0880` (**`0.0736`**) | **0** |
 
 ---
 
 ## 8. Seguimiento de pruebas y próximos pasos
 
-- **Registro de ejecuciones:**
-  - `main.py` guarda cada ejecución individual en `ejecuciones/<imagen>_<metodo_tag>/` con las 6 figuras y `params.txt`.
-  - La ejecución completa sobre las 40 imágenes de `dev` con el borrador refactorizado (`main_borrador.py` + `auxiliares_borrador.py` + `visualizacion_borrador.py`) está guardada en `ejecuciones_borrador/` (6 figuras ampliadas + `params.txt` por imagen y resumen cuantitativo en `ejecuciones_borrador/metricas_dev_borrador_copa_sin_sesgo.csv`).
+- **Estructura actual del código:**
+  - `main_v1.py` — Variante 1 (Otsu 2 etapas + preprocesado copa + *Convex Hull* + Hough ponderado por centro).
+  - `main_v2.py` — Variante 2 (Disco Otsu/Hough + Copa por perfiles radiales RGB en la mitad limpia).
+  - `auxiliares.py` — Funciones de carga/guardado, corrección de iluminación, Otsu, morfología, *Convex Hull*, Hough (clásico y ponderado) y perfiles radiales RGB.
+  - `visualizacion.py` — Generación de figuras para V1 y V2 e impresión estructurada de tablas y guía de métricas por terminal.
+  - `metricas.py` y `evaluar.py` — Evaluación cuantitativa sobre `split.json` para ambas versiones (`python evaluar.py --version v1|v2 --split dev`).
 - **Pendiente de abordar:**
-  - Revisar visualmente los resultados de `ejecuciones_borrador/` en `dev` (en especial los casos más difíciles en copa: `n0349`, `n0223`, `n0230`, `n0196`, `n0074`, `g0014`, `g0001`) y valorar si incorporar además un *prior* espacial suave centrado en el disco.
-  - Una vez validado el borrador, consolidar la versión modular definitiva y actualizar `evaluar.py`.
-  - Revisar casos puntuales donde la corrección de iluminación deja Otsu ligeramente conservador en disco (`g0004`, `g0017`, `g0034`).
-  - Una vez congelado el pipeline en `dev`, ejecutar una única evaluación final sobre `test` (`split.json`) y posteriormente sobre el conjunto privado de 24 imágenes.
+  - Comparar visualmente y analizar en detalle `main_v1.py` vs. `main_v2.py` en `dev` (y ajustar si conviene `TAM_CIERRE_VASOS` entre `25` y `60` en V1, o revisar los casos de disco conservador `g0004`, `g0017`, `g0034` que limitan también la copa en V2).
+  - Generar los CSV definitivos de `dev` para ambas variantes y documentar la comparativa completa en la memoria.
+  - Una vez congeladas las versiones en `dev`, ejecutar una única evaluación final sobre `test` (`split.json`) y posteriormente sobre el conjunto privado de 24 imágenes.
 
 Importante: mirar si se puede ajustar algo más otsu
 Explicar en memoria porque hacemos mascara - erode(mascara) y no canny

@@ -5,27 +5,8 @@ import os
 import numpy as np
 
 from auxiliares import cargarImagenYgt
-from main import (
-    CANAL_COPA,
-    CARPETA_MASCARAS,
-    CARPETA_SALIDA,
-    ESPEJO_COPA,
-    ETIQUETA_METODO,
-    QUITAR_RAMPA_COPA,
-    SIGMA_CENTRO_COPA,
-    SIGMA_FONDO,
-    SIGMA_GAUSS,
-    TAM_APERTURA,
-    TAM_CIERRE,
-    TAM_CIERRE_VASOS,
-    TAM_ROI,
-    TOLERANCIA_FRONTERA_PX,
-    UMBRAL_FOV,
-    USAR_HOUGH_CENTRO_COPA,
-    ajustarHough,
-    localizarYrecortarRoi,
-    segmentarOtsuDosEtapas,
-)
+import main_v1 as v1
+import main_v2 as v2
 from metricas import evaluarLocalizacion, evaluarSegmentacion
 from visualizacion import imprimirGuiaMetricas, imprimirSeccion, imprimirTabla
 
@@ -33,42 +14,71 @@ RUTA_IMAGENES = "./VA_P2_Public_Dataset/Images"
 RUTA_SPLIT = "./VA_P2_Public_Dataset/split.json"
 
 
-def evaluarImagen(id_imagen, espejo=False, tolerancia_px=TOLERANCIA_FRONTERA_PX):
-    """Ejecuta el flujo completo sobre una imagen y devuelve todas sus métricas."""
+def evaluarImagen(id_imagen, version="v1", espejo=False, tolerancia_px=v1.TOLERANCIA_FRONTERA_PX):
+    """Ejecuta main_v1 (Otsu + Convex Hull + Hough) o main_v2 (Perfiles RGB) sobre una imagen."""
     ruta_img = os.path.join(RUTA_IMAGENES, f"{id_imagen}.jpg")
-    _, img_rgb, gt_disco, gt_copa = cargarImagenYgt(ruta_img, CARPETA_MASCARAS, espejo=espejo)
+    _, img_rgb, gt_disco, gt_copa = cargarImagenYgt(ruta_img, v1.CARPETA_MASCARAS, espejo=espejo)
 
-    loc = localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, SIGMA_GAUSS, TAM_ROI, SIGMA_FONDO, UMBRAL_FOV)
-    otsu = segmentarOtsuDosEtapas(
-        loc["roi_r"], loc["roi_g"], loc["roi_b"], TAM_APERTURA, TAM_CIERRE,
-        centro_roi=loc["centro_roi"], roi_fov=loc["roi_fov"],
-        canal_copa=CANAL_COPA, tam_cierre_vasos=TAM_CIERRE_VASOS,
-        quitar_rampa_copa=QUITAR_RAMPA_COPA,
-    )
-    usar_mitad_derecha = loc["centro"][0] < (img_rgb.shape[1] // 2)
-    hough = ajustarHough(
-        otsu["cierre_r"], otsu["cierre_g"],
-        usar_mitad_derecha=usar_mitad_derecha,
-        espejo_copa=ESPEJO_COPA,
-        usar_hough_centro_copa=USAR_HOUGH_CENTRO_COPA,
-        sigma_centro_copa=SIGMA_CENTRO_COPA,
-    )
-
-    metricas_loc = evaluarLocalizacion(loc["centro"], loc["caja_roi"], gt_disco)
-    metricas_otsu = evaluarSegmentacion(
-        otsu["cierre_r"], otsu["cierre_g"], gt_disco, gt_copa,
-        caja_roi=loc["caja_roi"], tolerancia_px=tolerancia_px,
-    )
-    metricas_hough = evaluarSegmentacion(
-        hough["mascara_elip_r"], hough["mascara_elip_g"], gt_disco, gt_copa,
-        caja_roi=loc["caja_roi"], tolerancia_px=tolerancia_px,
-    )
+    if version == "v1":
+        loc = v1.localizarYrecortarRoi(
+            img_rgb, gt_disco, gt_copa, v1.SIGMA_GAUSS, v1.TAM_ROI, v1.SIGMA_FONDO, v1.UMBRAL_FOV,
+        )
+        otsu = v1.segmentarOtsuDosEtapas(
+            loc["roi_r"], loc["roi_g"], loc["roi_b"], v1.TAM_APERTURA, v1.TAM_CIERRE,
+            centro_roi=loc["centro_roi"], roi_fov=loc["roi_fov"],
+            canal_copa=v1.CANAL_COPA, tam_cierre_vasos=v1.TAM_CIERRE_VASOS,
+            quitar_rampa_copa=v1.QUITAR_RAMPA_COPA,
+            usar_convex_hull_copa=v1.USAR_CONVEX_HULL_COPA,
+            convex_hull_sobre_apertura=v1.CONVEX_HULL_SOBRE_APERTURA,
+        )
+        usar_mitad_derecha = loc["centro"][0] < (img_rgb.shape[1] // 2)
+        hough = v1.ajustarHough(
+            otsu["cierre_r"], otsu["cierre_g"],
+            usar_mitad_derecha=usar_mitad_derecha,
+            espejo_copa=v1.ESPEJO_COPA,
+            usar_hough_centro_copa=v1.USAR_HOUGH_CENTRO_COPA,
+            sigma_centro_copa=v1.SIGMA_CENTRO_COPA,
+        )
+        metricas_loc = evaluarLocalizacion(loc["centro"], loc["caja_roi"], gt_disco)
+        metricas_otsu = evaluarSegmentacion(
+            otsu["cierre_r"], otsu["cierre_g"], gt_disco, gt_copa,
+            caja_roi=loc["caja_roi"], tolerancia_px=tolerancia_px,
+        )
+        metricas_final = evaluarSegmentacion(
+            hough["mascara_elip_r"], hough["mascara_elip_g"], gt_disco, gt_copa,
+            caja_roi=loc["caja_roi"], tolerancia_px=tolerancia_px,
+        )
+    else:
+        loc = v2.localizarYrecortarRoi(
+            img_rgb, gt_disco, gt_copa, v2.SIGMA_GAUSS, v2.TAM_ROI, v2.SIGMA_FONDO, v2.UMBRAL_FOV,
+        )
+        usar_mitad_derecha = loc["centro"][0] < (img_rgb.shape[1] // 2)
+        otsu_disco, hough_disco = v2.segmentarYajustarDisco(
+            loc["roi_r"], v2.TAM_APERTURA, v2.TAM_CIERRE,
+            centro_roi=loc["centro_roi"], roi_fov=loc["roi_fov"],
+            usar_mitad_derecha=usar_mitad_derecha,
+        )
+        copa_radial = v2.detectarCopaV2(
+            loc["roi_rgb"], hough_disco,
+            usar_mitad_derecha=usar_mitad_derecha,
+            num_radios=v2.NUM_RADIOS_COPA, angulo_max=v2.ANGULO_MAX_RADIOS,
+            tam_cierre_1d=v2.TAM_CIERRE_1D_RADIO, fraccion_salto=v2.FRACCION_SALTO_RIM,
+        )
+        metricas_loc = evaluarLocalizacion(loc["centro"], loc["caja_roi"], gt_disco)
+        metricas_otsu = evaluarSegmentacion(
+            otsu_disco["cierre_r"], copa_radial["mascara_copa"], gt_disco, gt_copa,
+            caja_roi=loc["caja_roi"], tolerancia_px=tolerancia_px,
+        )
+        metricas_final = evaluarSegmentacion(
+            hough_disco["mascara_elip_r"], copa_radial["mascara_copa"], gt_disco, gt_copa,
+            caja_roi=loc["caja_roi"], tolerancia_px=tolerancia_px,
+        )
 
     return {
         "imagen": id_imagen,
         "localizacion": metricas_loc,
         "otsu": metricas_otsu,
-        "hough": metricas_hough,
+        "hough": metricas_final,
     }
 
 
@@ -102,19 +112,25 @@ def resumirColumna(filas, clave):
     return float(np.mean(validos)), float(np.std(validos)), float(np.median(validos))
 
 
-def imprimirTablaResumen(filas, nombre_conjunto, tolerancia_px):
+def imprimirTablaResumen(filas, nombre_conjunto, tolerancia_px, version="v1"):
     """Imprime las tablas resumen de localización, segmentación, CDR, peores casos y guía."""
     total = len(filas)
     completos = sum(fila["loc_disco_completo"] for fila in filas)
     err_media, err_desv, err_med = resumirColumna(filas, "loc_error_px")
 
-    # 1. Operaciones y configuración evaluada
-    imprimirSeccion(f"1. CONFIGURACIÓN EVALUADA — split='{nombre_conjunto}' ({total} imágenes)", ancho=118)
-    print(f"  * Disco : Gauss FOV (σ={SIGMA_FONDO}) + Otsu R + Apertura ({TAM_APERTURA}px) + limpiarBordes + Cierre ({TAM_CIERRE}px) + componentePrincipal + Hough mitad limpia")
-    print(
-        f"  * Copa  : Canal {CANAL_COPA} + Cierre grises ({TAM_CIERRE_VASOS}px) + Quitar rampa ({QUITAR_RAMPA_COPA}) + "
-        f"Espejo ({ESPEJO_COPA}) + Hough centro ({USAR_HOUGH_CENTRO_COPA}, σ={SIGMA_CENTRO_COPA}·R)"
-    )
+    # 1. Configuración evaluada
+    imprimirSeccion(f"1. CONFIGURACIÓN EVALUADA ({version.upper()}) — split='{nombre_conjunto}' ({total} imágenes)", ancho=118)
+    print(f"  * Disco : Gauss FOV (σ={v1.SIGMA_FONDO}) + Otsu R + Apertura ({v1.TAM_APERTURA}px) + limpiarBordes + Cierre ({v1.TAM_CIERRE}px) + comp. principal + Hough mitad limpia")
+    if version == "v1":
+        print(
+            f"  * Copa  : Canal {v1.CANAL_COPA} + Cierre grises ({v1.TAM_CIERRE_VASOS}px) + Quitar rampa ({v1.QUITAR_RAMPA_COPA}) + "
+            f"Convex Hull ({v1.USAR_CONVEX_HULL_COPA}) + Hough centro ({v1.USAR_HOUGH_CENTRO_COPA}, σ={v1.SIGMA_CENTRO_COPA}·R)"
+        )
+    else:
+        print(
+            f"  * Copa  : Perfiles radiales RGB en mitad limpia ({v2.NUM_RADIOS_COPA} radios ±{v2.ANGULO_MAX_RADIOS}°) + "
+            f"Cierre 1D ({v2.TAM_CIERRE_1D_RADIO}) + Salto desde rim ({v2.FRACCION_SALTO_RIM:.2f})"
+        )
 
     # 2. Localización ROI
     imprimirSeccion("2. MÉTRICAS DE LOCALIZACIÓN DEL DISCO (ROI)", ancho=118)
@@ -130,11 +146,17 @@ def imprimirTablaResumen(filas, nombre_conjunto, tolerancia_px):
 
     # 3. Segmentación (Media ± Desv. (Mediana))
     imprimirSeccion(f"3. MÉTRICAS DE SEGMENTACIÓN — Media ± Desv. (Mediana) | tol={tolerancia_px:.0f} px", ancho=118)
+    metodos_copa = [("otsu", "Otsu + Convex Hull"), ("hough", "Hough Elipses")] if version == "v1" else [("hough", "Perfiles RGB (V2)")]
+    metodos_disco = [("otsu", "Otsu (cierre)"), ("hough", "Hough Elipses")]
+
     filas_seg = []
-    for idx_est, (clave_est, nombre_est) in enumerate([("disco", "Disco"), ("copa", "Copa")]):
+    for idx_est, (clave_est, nombre_est, lista_met) in enumerate([
+        ("disco", "Disco", metodos_disco),
+        ("copa", "Copa", metodos_copa),
+    ]):
         if idx_est > 0:
             filas_seg.append(None)
-        for metodo, nombre_metodo in [("otsu", "Otsu (cierre)"), ("hough", "Hough Elipses")]:
+        for metodo, nombre_metodo in lista_met:
             dice_m, dice_s, dice_med = resumirColumna(filas, f"{metodo}_{clave_est}_dice")
             iou_m, iou_s, iou_med = resumirColumna(filas, f"{metodo}_{clave_est}_iou")
             assd_m, assd_s, assd_med = resumirColumna(filas, f"{metodo}_{clave_est}_assd_px")
@@ -158,8 +180,9 @@ def imprimirTablaResumen(filas, nombre_conjunto, tolerancia_px):
 
     # 4. CDR vertical
     imprimirSeccion("4. MÉTRICAS DE RATIO COPA-DISCO (CDR VERTICAL)", ancho=118)
+    metodos_cdr = [("otsu", "Otsu + Convex Hull"), ("hough", "Hough Elipses")] if version == "v1" else [("hough", "Disco Hough + Copa RGB")]
     filas_cdr = []
-    for metodo, nombre_metodo in [("otsu", "Otsu (cierre)"), ("hough", "Hough Elipses")]:
+    for metodo, nombre_metodo in metodos_cdr:
         mae_media, mae_desv, mae_med = resumirColumna(filas, f"{metodo}_cdr_abs_error")
         sesgo_medio, _, _ = resumirColumna(filas, f"{metodo}_cdr_error")
         filas_cdr.append([
@@ -174,8 +197,8 @@ def imprimirTablaResumen(filas, nombre_conjunto, tolerancia_px):
         alineaciones=["<", ">", ">", ">"],
     )
 
-    # 5. Peores casos en Hough Elipses
-    imprimirSeccion("5. 5 PEORES IMÁGENES EN HOUGH ELIPSES (POR ASSD)", ancho=118)
+    # 5. Peores casos
+    imprimirSeccion("5. 5 PEORES IMÁGENES (POR ASSD)", ancho=118)
     filas_peores = []
     for idx_est, (clave_est, nombre_est) in enumerate([("disco", "Disco"), ("copa", "Copa")]):
         if idx_est > 0:
@@ -215,11 +238,12 @@ def guardarCsv(filas, ruta_csv):
 
 
 def main():
-    """Lee los argumentos de línea de comandos, evalúa el conjunto elegido y exporta el CSV."""
+    """Lee los argumentos de línea de comandos, evalúa la versión elegida y exporta el CSV."""
     parser = argparse.ArgumentParser(description="Evaluación cuantitativa del flujo sobre split.json")
+    parser.add_argument("--version", choices=["v1", "v2"], default="v1", help="Versión a evaluar: v1 (Convex Hull) o v2 (Perfiles RGB)")
     parser.add_argument("--split", choices=["dev", "test"], default="dev", help="Subconjunto a evaluar (por defecto: dev)")
     parser.add_argument("--mirror", action="store_true", help="Aplicar reflexión horizontal a las imágenes")
-    parser.add_argument("--tol", type=float, default=TOLERANCIA_FRONTERA_PX, help="Tolerancia en píxeles para el BF-score")
+    parser.add_argument("--tol", type=float, default=v1.TOLERANCIA_FRONTERA_PX, help="Tolerancia en píxeles para el BF-score")
     argumentos = parser.parse_args()
 
     with open(RUTA_SPLIT) as archivo:
@@ -227,19 +251,20 @@ def main():
 
     filas = []
     for indice, id_imagen in enumerate(ids_imagenes, start=1):
-        res = evaluarImagen(id_imagen, espejo=argumentos.mirror, tolerancia_px=argumentos.tol)
+        res = evaluarImagen(id_imagen, version=argumentos.version, espejo=argumentos.mirror, tolerancia_px=argumentos.tol)
         filas.append(aplanarFila(res))
         print(
             f"[{indice:02d}/{len(ids_imagenes)}] {id_imagen} | "
-            f"Disco Dice: Otsu={res['otsu']['disco']['dice']:.3f}, Hough={res['hough']['disco']['dice']:.3f} | "
-            f"ASSD: Otsu={res['otsu']['disco']['assd_px']:.1f}px, Hough={res['hough']['disco']['assd_px']:.1f}px | "
-            f"Copa Dice: Otsu={res['otsu']['copa']['dice']:.3f}, Hough={res['hough']['copa']['dice']:.3f}"
+            f"Disco Dice: Hough={res['hough']['disco']['dice']:.3f} | "
+            f"Copa Dice: Final={res['hough']['copa']['dice']:.3f} | "
+            f"CDR err={res['hough']['cdr']['error_abs_cdr']:.3f}"
         )
 
-    imprimirTablaResumen(filas, argumentos.split, argumentos.tol)
+    imprimirTablaResumen(filas, argumentos.split, argumentos.tol, version=argumentos.version)
 
+    etiqueta = v1.ETIQUETA_METODO if argumentos.version == "v1" else v2.ETIQUETA_METODO
     sufijo_espejo = "_mirror" if argumentos.mirror else ""
-    ruta_csv = os.path.join(CARPETA_SALIDA, f"metricas_{argumentos.split}_{ETIQUETA_METODO}{sufijo_espejo}.csv")
+    ruta_csv = os.path.join(v1.CARPETA_SALIDA, f"metricas_{argumentos.split}_{etiqueta}{sufijo_espejo}.csv")
     guardarCsv(filas, ruta_csv)
 
 

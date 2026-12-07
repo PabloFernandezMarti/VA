@@ -134,6 +134,24 @@ def componentePrincipal(mascara_bin):
     return (etiquetas == etiqueta_mayor).astype(np.uint8)
 
 
+def envolventeConvexaMascara(mascara_bin, mascara_limite=None):
+    """Calcula la envolvente convexa (Convex Hull) de una máscara binaria para rellenar mordiscos de venas."""
+    filas, cols = np.nonzero(mascara_bin)
+    if cols.size < 3:
+        return mascara_bin.copy()
+
+    # Hallar el polígono convexo mínimo que encierra todos los píxeles blancos y rellenarlo
+    puntos = np.column_stack([cols, filas]).astype(np.int32)
+    poligono = cv2.convexHull(puntos)
+    envolvente = np.zeros_like(mascara_bin, dtype=np.uint8)
+    cv2.fillConvexPoly(envolvente, poligono, 1)
+
+    # Si se pasa una máscara límite (el disco), recortar para que la copa nunca se salga del disco
+    if mascara_limite is not None:
+        envolvente = (envolvente & (mascara_limite > 0).astype(np.uint8)).astype(np.uint8)
+    return envolvente
+
+
 # --- Preprocesado anti-sesgo para la copa ---
 
 def seleccionarCanalCopa(roi_g, roi_b, canal_copa="GB"):
@@ -387,3 +405,163 @@ def dibujarElipse(imagen, elipse, color, grosor=-1):
     centro = (int(round(xc)), int(round(yc)))
     ejes = (max(1, int(round(semieje_a))), max(1, int(round(semieje_b))))
     cv2.ellipse(imagen, centro, ejes, angulo, 0, 360, color, grosor)
+
+
+# --- Detección de copa por perfiles radiales RGB en la mitad limpia (Variante 2) ---
+
+def cierre1D(perfil, tam_kernel=11):
+    """Aplica un cierre morfológico 1D sobre un perfil para rellenar valles estrechos causados por venas."""
+    if tam_kernel is None or tam_kernel <= 1:
+        return perfil.astype(np.float32).copy()
+    columna = perfil.reshape(-1, 1).astype(np.float32)
+    kernel = np.ones((tam_kernel, 1), np.uint8)
+    return cv2.morphologyEx(columna, cv2.MORPH_CLOSE, kernel).ravel()
+
+
+def muestrearPerfilesRadiales(roi_rgb, mascara_disco, elipse_disco, usar_mitad_derecha=True,
+                              num_radios=9, angulo_max=80, num_muestras=80):
+    """Muestrea los perfiles RGB desde el centro del disco hasta su borde en varios radios de la mitad limpia."""
+    xc, yc, semieje_a, semieje_b, _, _ = elipse_disco
+    alto, ancho = roi_rgb.shape[:2]
+
+    # Orientar el abanico de radios hacia el centro del ojo (evitando +-90 donde salen las arcadas vasculares)
+    if usar_mitad_derecha:
+        angulos_grados = np.linspace(-angulo_max, angulo_max, num_radios)
+    else:
+        angulos_grados = np.linspace(180 - angulo_max, 180 + angulo_max, num_radios)
+
+    r_norm = np.linspace(0.0, 1.0, num_muestras, dtype=np.float32)
+    longitud_busqueda = int(max(semieje_a, semieje_b) * 1.4) + 2
+    pasos = np.arange(0, longitud_busqueda)
+
+    perfiles = []
+    for ang_deg in angulos_grados:
+        rad = np.deg2rad(ang_deg)
+        dx, dy = float(np.cos(rad)), float(np.sin(rad))
+
+        # Avanzar a lo largo del radio para encontrar la distancia exacta hasta el borde del disco
+        px = np.clip(np.round(xc + pasos * dx).astype(int), 0, ancho - 1)
+        py = np.clip(np.round(yc + pasos * dy).astype(int), 0, alto - 1)
+        dentro_disco = np.where(mascara_disco[py, px] > 0)[0]
+        if dentro_disco.size < 20:
+            continue
+
+        radio_disco = float(dentro_disco.max())
+        px_muestra = np.clip(np.round(xc + (r_norm * radio_disco) * dx).astype(int), 0, ancho - 1)
+        py_muestra = np.clip(np.round(yc + (r_norm * radio_disco) * dy).astype(int), 0, alto - 1)
+
+        perfiles.append({
+            "angulo_deg": float(ang_deg),
+            "dx": dx,
+            "dy": dy,
+            "radio_disco": radio_disco,
+            "r_norm": r_norm,
+            "R": roi_rgb[py_muestra, px_muestra, 0].astype(np.float32),
+            "G": roi_rgb[py_muestra, px_muestra, 1].astype(np.float32),
+            "B": roi_rgb[py_muestra, px_muestra, 2].astype(np.float32),
+            "x_fin": float(xc + radio_disco * dx),
+            "y_fin": float(yc + radio_disco * dy),
+        })
+
+    return perfiles
+
+
+def detectarRadioCopaEnPerfil(r_norm, perfil_r, perfil_g, perfil_b, tam_cierre_1d=11,
+                              fraccion_salto=0.30, zona_rim=(0.78, 0.92), zona_copa=(0.0, 0.40)):
+    """Detecta el radio relativo de la copa leyendo el perfil desde la meseta estable del rim hacia el centro."""
+    # Quitar caídas estrechas de venas (cierre 1D) y suavizar con padding de borde (evita caídas en r=0 y r=1)
+    filtro = np.array([1.0, 2.0, 3.0, 2.0, 1.0], dtype=np.float32)
+    filtro /= filtro.sum()
+    r_limpio = np.convolve(np.pad(cierre1D(perfil_r, tam_cierre_1d), 2, mode="edge"), filtro, mode="valid")
+    g_limpio = np.convolve(np.pad(cierre1D(perfil_g, tam_cierre_1d), 2, mode="edge"), filtro, mode="valid")
+    b_limpio = np.convolve(np.pad(cierre1D(perfil_b, tam_cierre_1d), 2, mode="edge"), filtro, mode="valid")
+
+    # Combinar G y B: ambos caen fuerte al salir de la copa al rim, mientras R sigue alto
+    gb_limpio = 0.5 * (g_limpio + b_limpio)
+
+    # Estimar el nivel estable del rim (antes del borde del disco) y el brillo máximo interior de la copa
+    mascara_rim = (r_norm >= zona_rim[0]) & (r_norm <= zona_rim[1])
+    mascara_copa = (r_norm >= zona_copa[0]) & (r_norm <= zona_copa[1])
+    nivel_rim = float(np.median(gb_limpio[mascara_rim]))
+    nivel_copa = float(np.max(gb_limpio[mascara_copa]))
+
+    if nivel_copa - nivel_rim < 1e-4:
+        radio_rel = 0.50
+        umbral = nivel_rim
+    else:
+        umbral = nivel_rim + fraccion_salto * (nivel_copa - nivel_rim)
+        radio_rel = 0.35
+        # Recorrer desde la zona estable del rim hacia el centro para no confundirse con venas internas
+        for idx in np.where(r_norm <= 0.90)[0][::-1]:
+            if gb_limpio[idx] >= umbral:
+                radio_rel = float(r_norm[idx])
+                break
+
+    return {
+        "radio_rel": radio_rel,
+        "R_limpio": r_limpio,
+        "G_limpio": g_limpio,
+        "B_limpio": b_limpio,
+        "GB_limpio": gb_limpio,
+        "nivel_rim": nivel_rim,
+        "nivel_copa": nivel_copa,
+        "umbral": umbral,
+    }
+
+
+def detectarCopaPerfilesRadiales(roi_rgb, mascara_disco, elipse_disco, usar_mitad_derecha=True,
+                                 num_radios=9, angulo_max=80, tam_cierre_1d=11, fraccion_salto=0.30):
+    """Segmenta la copa centrándola en el disco y estimando su radio mediante perfiles RGB en la mitad limpia."""
+    mascara_copa = np.zeros_like(mascara_disco, dtype=np.uint8)
+    if elipse_disco is None:
+        return {
+            "elipse_copa": None,
+            "mascara_copa": mascara_copa,
+            "ratio_mediana": np.nan,
+            "ratio_media": np.nan,
+            "perfiles": [],
+            "lado_radios": "derecha" if usar_mitad_derecha else "izquierda",
+        }
+
+    xc, yc, semieje_a, semieje_b, angulo_disco, _ = elipse_disco
+    perfiles = muestrearPerfilesRadiales(
+        roi_rgb, mascara_disco, elipse_disco,
+        usar_mitad_derecha=usar_mitad_derecha,
+        num_radios=num_radios,
+        angulo_max=angulo_max,
+    )
+
+    # Analizar cada radio por separado y guardar el punto de corte detectado sobre la ROI
+    radios_rel = []
+    for perfil in perfiles:
+        det = detectarRadioCopaEnPerfil(
+            perfil["r_norm"], perfil["R"], perfil["G"], perfil["B"],
+            tam_cierre_1d=tam_cierre_1d, fraccion_salto=fraccion_salto,
+        )
+        perfil.update(det)
+        dist_copa = perfil["radio_rel"] * perfil["radio_disco"]
+        perfil["x_copa"] = float(xc + dist_copa * perfil["dx"])
+        perfil["y_copa"] = float(yc + dist_copa * perfil["dy"])
+        radios_rel.append(perfil["radio_rel"])
+
+    # Usar la mediana entre radios para ignorar posibles radios afectados por una vena gruesa
+    ratio_mediana = float(np.median(radios_rel)) if radios_rel else 0.50
+    ratio_media = float(np.mean(radios_rel)) if radios_rel else 0.50
+
+    elipse_copa = (
+        xc, yc,
+        semieje_a * ratio_mediana,
+        semieje_b * ratio_mediana,
+        angulo_disco,
+        len(radios_rel),
+    )
+    dibujarElipse(mascara_copa, elipse_copa, 1, grosor=-1)
+
+    return {
+        "elipse_copa": elipse_copa,
+        "mascara_copa": mascara_copa,
+        "ratio_mediana": ratio_mediana,
+        "ratio_media": ratio_media,
+        "perfiles": perfiles,
+        "lado_radios": "derecha" if usar_mitad_derecha else "izquierda",
+    }
