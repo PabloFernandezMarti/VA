@@ -111,8 +111,18 @@
 
     \begin{figure}[H]
         \centering
-        \includegraphics[width=\textwidth]{figuras_memoria/1_canales_iluminacion_y_roi.png}
-        \caption{Descomposición por canales y localización correcta de la ROI en \texttt{n0230} mediante $(G + R) / 2$ y suavizado Gaussiano ($\sigma = 50$).}
+        \begin{minipage}{0.38\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/n0230_mapa_localizacion.png}
+            \par\smallskip\small (a) Mapa $(G + R)/2$ + Gauss ($\sigma = 50$)
+        \end{minipage}
+        \hspace{0.04\textwidth}
+        \begin{minipage}{0.38\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/n0230_roi_recortada.png}
+            \par\smallskip\small (b) ROI recortada ($600 \times 600$)
+        \end{minipage}
+        \caption{Localización correcta de la ROI en \texttt{n0230} mediante $(G + R) / 2$ y suavizado Gaussiano ($\sigma = 50$).}
         \label{fig:loc_n0230}
     \end{figure}
 
@@ -129,17 +139,57 @@
     \begin{itemize}
         \item \textbf{White Top-Hat morfológico (alternativa rechazada):} estima el fondo mediante una apertura morfológica con un elemento circular más grande que el disco óptico, borrando así este del fondo estimado sin que su brillo contamine los alrededores; al restar ese fondo a la imagen original, solo sobresale el disco. Al aplicarla sobre una imagen reducida (controlando el borde negro exterior) resultó rápida y estable, pero sus resultados fueron peores que los del suavizado Gaussiano normalizado y finalmente se optó por su descarte.
 
-        \item \textbf{Suavizado Gaussiano normalizado al FOV (adoptada):} aplica un desenfoque Gaussiano muy fuerte sobre el canal \textit{R} para quedarse únicamente con la variación lenta de luz, normalizando con la máscara del ojo para que los píxeles negros exteriores no oscurezcan los bordes ni creen halos falsos al restar. Al sustraer este fondo, el disco sobresale limpio sobre una retina uniforme, logrando el mejor comportamiento general.
+        \item \textbf{Suavizado Gaussiano normalizado al FOV (adoptada):} aplica un desenfoque Gaussiano muy fuerte sobre el canal \textit{R} para quedarse únicamente con la variación lenta de luz, normalizando con la máscara del ojo para que los píxeles negros exteriores no oscurezcan los bordes ni creen halos falsos al restar. Al sustraer este fondo, el disco sobresale limpio sobre una retina uniforme (Figura~\ref{fig:iluminacion_g0004}), logrando el mejor comportamiento general.
     \end{itemize}
 
+    \begin{figure}[H]
+        \centering
+        \begin{minipage}{0.38\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0004_roi_r_orig.png}
+            \par\smallskip\small (a) ROI canal \textit{R} original
+        \end{minipage}
+        \hspace{0.04\textwidth}
+        \begin{minipage}{0.38\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0004_roi_r_corr.png}
+            \par\smallskip\small (b) ROI canal \textit{R} corregido (Gauss FOV)
+        \end{minipage}
+        \caption{Efecto de la corrección de iluminación Gaussiana normalizada al FOV en \texttt{g0004}: la retina derecha pierde su exceso de brillo y el disco destaca aislado.}
+        \label{fig:iluminacion_g0004}
+    \end{figure}
+
     \paragraph{Limpieza morfológica en cascada.}
-    Tras obtener la máscara binaria de Otsu, se aplica una secuencia de cuatro operaciones cuyo orden responde a un motivo concreto:
+    Tras obtener la máscara binaria de Otsu, se aplica una secuencia de cuatro operaciones cuyo orden responde a un motivo concreto (Figura~\ref{fig:morfologia_disco}):
     \begin{enumerate}
         \item \textbf{Apertura ($15 \times 15$):} elimina ruido fino y rompe puentes estrechos entre el disco y zonas claras de la retina.
         \item \textbf{Limpieza de bordes protegiendo el centro:} borra las manchas pegadas a los 4 bordes de la ROI \textit{antes} del cierre, evitando que el cierre pueda pegarlas al disco. Al probar primero un \texttt{clear\_border} estándar, cuando el disco tocaba un borde se borraba entero (p. ej. en \texttt{n0293} o \texttt{g0021}); por ello se implementó una versión propia que protege siempre la componente conexa que contiene el centro de la ROI.
         \item \textbf{Cierre ($50 \times 50$):} rellena los huecos internos causados por los vasos sanguíneos y vuelve a unir trozos del disco que un vaso grueso había partido en dos.
         \item \textbf{Componente principal:} tras el cierre, cuando el disco real ya está reunificado, se conserva únicamente la región blanca de mayor área. Esto elimina pequeños islotes internos que no tocaban los bordes y que distorsionaban el ajuste posterior de la elipse (rescatando imágenes como \texttt{g0029}, \texttt{n0293} y \texttt{n0148}).
     \end{enumerate}
+
+    \begin{figure}[H]
+        \centering
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_disco_otsu.png}
+            \par\smallskip\small (a) Máscara Otsu inicial
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_disco_cierre.png}
+            \par\smallskip\small (b) Tras apertura, bordes y cierre
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_disco_final.png}
+            \par\smallskip\small (c) Tras componente principal
+        \end{minipage}
+        \caption{Evolución de la limpieza morfológica del disco en \texttt{g0021}: el cierre rellena los huecos de los vasos y la selección de la componente principal elimina el islote suelto.}
+        \label{fig:morfologia_disco}
+    \end{figure}
 
     \subsubsection{Segmentación de la copa}
 
@@ -157,7 +207,30 @@
         \item \textbf{Eliminación de la rampa lineal de brillo:} debido a la curvatura del ojo y a que la luz no llega por igual a toda la superficie, un lado del disco suele aparecer progresivamente más iluminado que el otro. Para compensarlo, estimamos esa inclinación de brillo dentro del disco y la restamos, dejando ambos lados al mismo nivel base antes de aplicar Otsu.
     \end{enumerate}
 
-    Finalmente, sobre la máscara binaria de la copa obtenida por Otsu se aplica la misma limpieza morfológica en cascada que en el disco (apertura, limpieza de bordes protegiendo el centro, cierre y selección de la componente principal).
+    Finalmente, sobre la máscara binaria de la copa obtenida por Otsu se aplica la misma limpieza morfológica que en el disco (apertura, limpieza de bordes protegiendo el centro y selección de la componente principal). Además, en la primera variante definitiva (\texttt{main\_v1.py}) se incorpora la envolvente convexa (\textit{Convex Hull}) de la copa recortada al interior del disco. Como la copa anatómica es siempre convexa, cualquier mordida profunda hacia dentro es provocada por los vasos, y envolver la máscara rellena esas concavidades antes de pasar el contorno a Hough (Figura~\ref{fig:copa_v1}).
+
+    \begin{figure}[H]
+        \centering
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_copa_gb.png}
+            \par\smallskip\small (a) Canal $(G + B) / 2$ en disco
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_copa_prep.png}
+            \par\smallskip\small (b) Sin vasos y sin rampa lineal
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_copa_final_v1.png}
+            \par\smallskip\small (c) Máscara final (\textit{Convex Hull})
+        \end{minipage}
+        \caption{Preprocesado interno y máscara final de la copa en \texttt{g0021} mediante la Variante 1.}
+        \label{fig:copa_v1}
+    \end{figure}
 
     \subsubsection{Extracción de bordes y ajuste de elipses}
 
@@ -172,9 +245,75 @@
     \paragraph{Estrategia diferenciada para disco y copa.}
     El ajuste de elipses no se aplica exactamente igual en ambas estructuras debido a sus diferencias anatómicas:
     \begin{itemize}
-        \item \textbf{Disco (mitad limpia reflejada y prueba en espejo):} cabe la posibilidad de que el lado exterior del disco está deformado por el haz principal de vaso, mientras que el lado orientado hacia el centro del ojo es mucho más regular. Por ello se corta el contorno por su centroide horizontal, se selecciona automáticamente la mitad que mira hacia el centro de la imagen y se refleja simétricamente para guiar la elipse. Además, se añadió una opción de espejo horizontal para validar que el sistema funciona de forma simétrica cuando el disco aparece en el lado opuesto de la imagen.
-        \item \textbf{Copa (contorno completo y ponderación al centro del disco):} en la copa, reflejar solo una mitad consolidaba cualquier desplazamiento residual hacia el lado más claro. Por ello se utiliza el contorno completo sin espejo y se ponderan los votos de Hough según la cercanía del centro candidato al centro de la elipse del disco. Así se penalizan elipses pequeñas desplazadas hacia un extremo cuando un vaso deja una muesca lateral, obteniendo una copa más centrada y estable.
+        \item \textbf{Disco (mitad limpia reflejada y prueba en espejo):} cabe la posibilidad de que el lado exterior del disco esté deformado por el haz principal de vasos, mientras que el lado orientado hacia el centro del ojo es mucho más regular. Por ello se corta el contorno por su centroide horizontal, se selecciona automáticamente la mitad que mira hacia el centro de la imagen y se refleja simétricamente para guiar la elipse. Además, se añadió una opción de espejo horizontal para validar que el sistema funciona de forma simétrica cuando el disco aparece en el lado opuesto de la imagen.
+        \item \textbf{Copa (contorno completo y ponderación al centro del disco):} en la copa, reflejar solo una mitad consolidaba cualquier desplazamiento residual hacia el lado más claro. Por ello se utiliza el contorno completo sin espejo y se ponderan los votos de Hough según la cercanía del centro candidato al centro de la elipse del disco. Así se penalizan elipses pequeñas desplazadas hacia un extremo cuando un vaso deja una muesca lateral, obteniendo una copa más centrada y estable (Figura~\ref{fig:hough_v1}).
     \end{itemize}
+
+    \begin{figure}[H]
+        \centering
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_hough_disco.png}
+            \par\smallskip\small (a) Guía simétrica + Elipse Disco
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_hough_copa.png}
+            \par\smallskip\small (b) Contorno completo + Elipse Copa
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_v1_vs_gt.png}
+            \par\smallskip\small (c) Elipses V1 frente a GT
+        \end{minipage}
+        \caption{Ajuste de elipses mediante Transformada de Hough (Variante 1) y comparación frente al \textit{ground truth} en \texttt{g0021}.}
+        \label{fig:hough_v1}
+    \end{figure}
+
+    \subsubsection{Variante 2: segmentación de la copa por perfiles radiales RGB}
+
+    Manteniendo intacta toda la localización y segmentación del disco de la primera variante, se diseñó una segunda alternativa metodológica para la copa (\texttt{main\_v2.py}) que prescinde por completo de Otsu y evita depender de la mitad exterior del disco, donde se concentran los vasos. La idea parte de observar cómo cambia el color al avanzar en línea recta desde el centro del disco hacia el centro del ojo: en la copa, al ser más pálida, los canales \textit{R}, \textit{G} y \textit{B} son altos; en cambio, al salir al \textit{rim} anaranjado, el canal \textit{R} sigue siendo alto mientras que \textit{G} y \textit{B} descienden claramente hasta quedar en un nivel bajo y bastante constante antes del borde del disco. El procedimiento sigue cinco pasos sencillos:
+    \begin{enumerate}
+        \item \textbf{Centro de referencia:} se fija el origen de los radios en el centro de la elipse del disco obtenida previamente a partir de la mitad limpia.
+        \item \textbf{Muestreo de radios en la mitad limpia:} se lanzan 9 radios desde ese centro hacia el lado que mira al centro del ojo.
+        \item \textbf{Limpieza de venas:} sobre cada perfil radial se aplica un pequeño cierre morfológico y un suavizado para rellenar los valles estrechos que dejan las venas al cruzar el radio.
+        \item \textbf{Detección del borde desde el \textit{rim} hacia el centro:} en lugar de avanzar desde el centro hacia fuera, donde una vena interna podría provocar un corte prematuro, se lee la señal $(G + B) / 2$ desde la zona estable del \textit{rim} hacia el interior hasta detectar el punto en el que el brillo sube de forma clara hacia la copa.
+        \item \textbf{Construcción de la elipse final:} cada una de las 9 direcciones nos indica qué fracción del disco ocupa la copa en ese ángulo. Para evitar que alguna dirección afectada por una vena distorsione el resultado, nos quedamos con la mediana de esas fracciones y generamos la elipse final de la copa escalando la elipse del disco con esa proporción (manteniendo el mismo centro y orientación) (Figura~\ref{fig:perfiles_v2}).
+    \end{enumerate}
+
+    \begin{figure}[H]
+        \centering
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_v2_radios.png}
+            \par\smallskip\small (a) 9 radios y cortes en mitad limpia
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_v2_curvas.png}
+            \par\smallskip\small (b) Curvas medianas RGB y corte
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_v2_vs_gt.png}
+            \par\smallskip\small (c) Resultado V2 frente a GT
+        \end{minipage}
+        \caption{Detección de la copa por perfiles radiales RGB (Variante 2) y comparación frente al \textit{ground truth} en \texttt{g0021}.}
+        \label{fig:perfiles_v2}
+    \end{figure}
+
+    \subsection{Cálculo del CDR vertical}
+
+    A partir de las máscaras binarias finales del disco óptico y de la copa, el \textit{Cup-to-Disc Ratio} (CDR) vertical se calcula midiendo la altura vertical (en píxeles) de cada estructura como la distancia entre su fila superior e inferior activas:
+    \[
+        \mathrm{CDR} = \frac{h_{\mathrm{copa}}}{h_{\mathrm{disco}}} = \frac{y_{\max,\mathrm{copa}} - y_{\min,\mathrm{copa}} + 1}{y_{\max,\mathrm{disco}} - y_{\min,\mathrm{disco}} + 1}
+    \]
+
+    El mismo cálculo se aplica sobre las máscaras de referencia (\textit{ground truth}) para medir tanto el error absoluto ($|\mathrm{CDR}_{\mathrm{pred}} - \mathrm{CDR}_{\mathrm{GT}}|$) como el sesgo ($\mathrm{CDR}_{\mathrm{pred}} - \mathrm{CDR}_{\mathrm{GT}}$), que indica si el sistema tiende a sacar la copa más grande (sesgo positivo) o más pequeña (sesgo negativo) de lo real. Además, en la Variante 2, como la elipse de la copa se construye escalando la del disco, el CDR coincide directamente con la proporción mediana estimada a partir de los 9 perfiles.
 
     \subsection{Protocolo de evaluación y métricas}
   
@@ -195,5 +334,97 @@
         \item \textbf{Estimación clínica del CDR:} error absoluto medio (\textit{MAE}) del CDR vertical frente al valor de referencia, sesgo medio y capacidad de discriminación entre ojos normales y con 
         glaucoma (correlación de Pearson $r$ y área bajo la curva ROC).
     \end{itemize}
+
+\section{Resultados comparativos y análisis cualitativo}
+
+    \subsection{Evolución cuantitativa sobre desarrollo (\texttt{dev})}
+
+    En la etapa de localización de la ROI, la combinación final $(G + R) / 2$ con suavizado Gaussiano ($\sigma = 50$) logra contener íntegramente el disco en las \textbf{40 de 40 imágenes} de \texttt{dev} ($100\%$), con un error medio de centroide de $47.6 \pm 16.0$ píxeles (mediana $51.9$ píxeles, máximo $77.0$ píxeles).
+
+    La Tabla~\ref{tab:evolucion_dev} resume la evolución cuantitativa de cada mejora incorporada al sistema sobre las 40 imágenes de \texttt{dev}. Se aprecia un progreso constante en todas las métricas: la corrección de iluminación Gauss FOV elimina por completo los fallos totales (\texttt{Dice = 0}), el filtrado por componente principal eleva el Dice del disco hasta $0.860$ (mediana $0.893$) reduciendo el error máximo de frontera (\textit{HD95}) a $38.9$ píxeles, y las dos variantes específicas para la copa consolidan un salto importante tanto en solapamiento como en precisión del CDR.
+
+    \begin{table}[H]
+        \centering
+        \small
+        \caption{Evolución cuantitativa de las distintas versiones sobre las 40 imágenes de \texttt{dev}. Se muestra media y, entre paréntesis, mediana.}
+        \label{tab:evolucion_dev}
+        \begin{tabular}{|l|c|c|c|c|c|}
+            \hline
+            \textbf{Versión del método} & \textbf{Disco Dice} & \textbf{Disco ASSD} & \textbf{Copa Dice} & \textbf{CDR MAE} & \textbf{Fallos} \\
+            \hline
+            Base (Otsu 2 etapas + \texttt{clear\_border}) & 0.767 (0.853) & --- & 0.535 (0.588) & 0.3057 (0.1148) & 4 / 4 \\
+            + Proteger centro en \texttt{limpiarBordes} & 0.774 (0.853) & 32.5 px & 0.595 (0.603) & 0.2917 (0.1100) & 3 / 0 \\
+            + Iluminación \textit{White Top-Hat} (alt.) & 0.839 (0.854) & 23.0 px & 0.596 (0.584) & 0.1234 (0.1139) & 0 \\
+            + Iluminación Gauss FOV ($\sigma = 150$) & 0.837 (0.873) & 24.1 px & 0.603 (0.601) & 0.1211 (0.1201) & 0 \\
+            + \texttt{componentePrincipal} & 0.860 (0.893) & 19.6 px & 0.599 (0.601) & 0.1193 (0.1149) & 0 \\
+            + Preprocesado copa (\textit{GB}, vasos, rampa) & 0.860 (0.893) & 19.6 px & 0.658 (0.662) & 0.0872 (0.0828) & 0 \\
+            \textbf{Variante 1 (\texttt{main\_v1.py})} & \textbf{0.860 (0.893)} & \textbf{19.6 px} & 0.682 (0.692) & \textbf{0.0777} (0.0745) & \textbf{0} \\
+            \textbf{Variante 2 (\texttt{main\_v2.py})} & \textbf{0.860 (0.893)} & \textbf{19.6 px} & \textbf{0.757 (0.792)} & 0.0880 (\textbf{0.0736}) & \textbf{0} \\
+            \hline
+        \end{tabular}
+    \end{table}
+
+    \paragraph{Comparativa directa: Variante 1 frente a Variante 2.}
+    Al desglosar el comportamiento entre ojos sanos (20) y casos con glaucoma (20) en la Tabla~\ref{tab:v1_vs_v2}, aparece un contraste muy interesante entre ambas alternativas:
+    \begin{itemize}
+        \item \textbf{Calidad geométrica de la copa:} la \textbf{Variante 2} (perfiles radiales RGB) supera claramente a la Variante 1 en solapamiento (Dice $0.757$ frente a $0.682$; mediana $0.792$) y en precisión de frontera (\textit{ASSD} $21.2$ px frente a $25.3$ px, \textit{HD95} $36.8$ px frente a $46.8$ px), destacando especialmente en ojos normales ($0.795$ de Dice medio y $14.7$ px de \textit{ASSD}), donde elimina prácticamente el desplazamiento lateral de la copa.
+        \item \textbf{Capacidad clínica de discriminación del CDR:} la \textbf{Variante 1} (Otsu + \textit{Convex Hull} + Hough ponderado) logra un mejor \textit{MAE} medio del CDR ($0.0777$ frente a $0.0880$), una correlación mucho mayor con el CDR real ($r = 0.913$ frente a $0.658$) y un \textit{ROC-AUC} de \textbf{$0.953$} para separar ojos normales de glaucomas (al nivel del propio \textit{ground truth}, $0.940$). Esto ocurre porque la Variante 1 mantiene un sesgo negativo uniforme en ambos grupos ($-0.079$ en normales y $-0.059$ en glaucoma) que preserva el orden relativo entre pacientes, mientras que la Variante 2 tiende a sobrestimar ligeramente las copas pequeñas de ojos normales ($+0.057$) y subestimar las copas muy grandes de glaucoma ($-0.073$), reduciendo la separación entre ambos grupos.
+    \end{itemize}
+
+    \begin{table}[H]
+        \centering
+        \small
+        \caption{Comparativa detallada entre Variante 1 (\texttt{main\_v1.py}) y Variante 2 (\texttt{main\_v2.py}) en \texttt{dev} (40 imágenes), desglosada entre ojos normales (20) y glaucoma (20).}
+        \label{tab:v1_vs_v2}
+        \begin{tabular}{|l|c|c|c|c|c|}
+            \hline
+            \textbf{Subconjunto / Variante} & \textbf{Copa Dice (med)} & \textbf{Prec / Sens} & \textbf{Copa ASSD / HD95} & \textbf{CDR MAE (sesgo)} & \textbf{$r$ / ROC-AUC} \\
+            \hline
+            \textbf{V1 — Global (40)} & 0.682 (0.692) & 0.93 / 0.55 & 25.3 / 46.8 px & \textbf{0.0777} ($-0.069$) & \textbf{0.913 / 0.953} \\
+            \quad V1 — Normales (20) & 0.657 (0.657) & 0.89 / 0.53 & 22.8 / 45.4 px & 0.0809 ($-0.079$) & --- \\
+            \quad V1 — Glaucoma (20) & 0.707 (0.700) & 0.97 / 0.57 & 27.8 / 48.1 px & \textbf{0.0746} ($-0.059$) & --- \\
+            \hline
+            \textbf{V2 — Global (40)} & \textbf{0.757 (0.792)} & 0.90 / \textbf{0.71} & \textbf{21.2 / 36.8 px} & 0.0880 ($-0.008$) & 0.658 / 0.833 \\
+            \quad V2 — Normales (20) & \textbf{0.795 (0.839)} & 0.84 / \textbf{0.80} & \textbf{14.7 / 29.1 px} & \textbf{0.0790} ($+0.057$) & --- \\
+            \quad V2 — Glaucoma (20) & \textbf{0.718 (0.747)} & 0.96 / \textbf{0.61} & 27.7 / \textbf{44.5 px} & 0.0970 ($-0.073$) & --- \\
+            \hline
+        \end{tabular}
+    \end{table}
+
+    \subsection{Análisis cualitativo y casos difíciles}
+
+    La Figura~\ref{fig:cualitativo_dev} ilustra el comportamiento cualitativo sobre tres retinografías representativas de \texttt{dev} distintas al ejemplo base:
+    \begin{itemize}
+        \item En \texttt{n0349} (ojo normal), la Variante 2 centra y ajusta la copa con gran precisión (Dice $0.949$, disco $0.902$), rescatando un caso en el que la Variante 1 se quedaba solo con el núcleo más brillante ($0.539$).
+        \item En \texttt{g0023} (glaucoma), la Variante 1 delimita casi a la perfección tanto el disco ($0.965$) como la copa ($0.934$), con un error de CDR de apenas $0.031$.
+        \item En \texttt{g0004} (caso difícil con fuerte gradiente de iluminación), aunque la corrección Gauss FOV evita arrastrar la retina derecha, Otsu resulta todavía conservador en el disco (Dice $0.581$), lo que a su vez limita la segmentación de la copa en ambas variantes.
+    \end{itemize}
+
+    \begin{figure}[H]
+        \centering
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/cual_n0349_v2.png}
+            \par\smallskip\small (a) \texttt{n0349} (Normal, V2)
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/cual_g0023_v1.png}
+            \par\smallskip\small (b) \texttt{g0023} (Glaucoma, V1)
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/cual_g0004_v2.png}
+            \par\smallskip\small (c) \texttt{g0004} (Caso difícil, V2)
+        \end{minipage}
+        \caption{Ejemplos cualitativos sobre \texttt{dev}: acierto en ojo normal con la Variante 2 (\texttt{n0349}), acierto en glaucoma con la Variante 1 (\texttt{g0023}) y limitación por subsegmentación del disco en \texttt{g0004}.}
+        \label{fig:cualitativo_dev}
+    \end{figure}
+
+    \subsection{Evaluación final sobre el conjunto de prueba (\texttt{test})}
+
+    \textit{[Pendiente de completar tras congelar las variantes definitivas y ejecutar una única evaluación final sobre las 10 imágenes reservadas de \texttt{test} mediante \texttt{evaluar.py --version v1|v2 --split test}.]}
 
 \end{document}
