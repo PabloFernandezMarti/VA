@@ -49,3 +49,5 @@ hough_copa_bf_score: 0.0033
 hough_cdr_pred: 0.8406
 hough_cdr_gt: 0.7726
 hough_cdr_abs_error: 0.068
+umbral_cdr_glaucoma: 0.51
+diagnostico_pred: Glaucoma

@@ -182,14 +182,122 @@ Manteniendo intacta toda la detección y segmentación del disco, se implementar
 
 ---
 
-## 8. Seguimiento de pruebas y próximos pasos
+## 8. Clasificación diagnóstica (`Ojo sano` vs. `Glaucoma`), umbral por índice de Youden y resultados de Variante 2
+
+### 8.1. Justificación del índice de Youden para fijar el límite entre clases
+
+Aunque en oftalmología clínica suele citarse un valor orientativo de **`CDR >= 0.60`** como sospecha de glaucoma, **no existe un umbral universal absoluto** válido para cualquier ojo ni para cualquier algoritmo de segmentación por dos razones:
+
+1. **Variabilidad anatómica real:** el tamaño del disco óptico varía entre pacientes. En nuestro propio conjunto `dev`, existen ojos sanos con excavación fisiológica alta (`n0230`, `CDR GT = 0.644`, etiqueta `normal`) y casos reales de glaucoma con discos pequeños y CDR moderado (`6/20` glaucomas de `dev` tienen `CDR GT < 0.60`, como `g0008 = 0.461` o `g0009 = 0.507`).
+2. **Sesgo propio de cada algoritmo:** cada variante introduce un sesgo sistemático distinto en el CDR predicho (por ejemplo, V1 presenta un sesgo negativo uniforme de `-0.069` y V2 comprime ligeramente ambos extremos hacia el centro). Aplicar un corte fijo `0.60` sin calibración penaliza artificialmente a un método cuyo ordenamiento relativo sea muy bueno.
+
+Por ello, para traducir el CDR vertical continuo a una decisión binaria (`Glaucoma` si `CDR >= τ`, `Ojo sano` si `CDR < τ`) **sin fuga de datos (*data leakage*) hacia `test`**, el umbral se calibra **exclusivamente sobre `dev`** maximizando el **índice de Youden** de la curva ROC:
+
+$$J(\tau) = \text{Sensibilidad}(\tau) + \text{Especificidad}(\tau) - 1 = \text{TPR}(\tau) - \text{FPR}(\tau)$$
+
+- **Interpretación geométrica:** $J(\tau) \in [0, 1]$ mide la distancia vertical exacta entre cada punto de la curva ROC y la diagonal del azar ($y = x$), maximizando simultáneamente la detección de glaucomas (Sensibilidad) y el descarte de ojos sanos (Especificidad) con igual peso.
+- **Calibración en `dev` para Variante 2:** al barrer todos los puntos medios entre CDR consecutivos de `dev`, el máximo alcanzado es **$J = 0.550$** (exactitud `77.5 %`, `31/40`), empatado en cinco tramos entre `0.557` y `0.607`. Desempatando por mayor equilibrio entre sensibilidad y especificidad (`|Sens - Esp|`) y mayor cercanía al punto medio entre medias de clase (`0.573`), se selecciona **`τ = 0.5681`** (punto medio entre `n0113 = 0.5676` y `g0017 = 0.5686`), que después se **congela** y se aplica tal cual sobre `test`.
+
+---
+
+### 8.2. Matrices de confusión (VP, VN, FP, FN) — Variante 2 (`CDR >= 0.5681`)
+
+#### Conjunto `dev` (40 imágenes: 20 `glaucoma` + 20 `normal`)
+
+| Categoría | Definición (Real → Predicho) | N.º imágenes | % sobre su clase real | % sobre el total (40) |
+| :--- | :--- | :---: | :---: | :---: |
+| **VP** | `Glaucoma` → `Glaucoma` | **15** | **75.0 %** (`15/20`) | `37.5 %` |
+| **FN** | `Glaucoma` → `Ojo sano` | **5** | **25.0 %** (`5/20`) | `12.5 %` |
+| **VN** | `Ojo sano` → `Ojo sano` | **16** | **80.0 %** (`16/20`) | `40.0 %` |
+| **FP** | `Ojo sano` → `Glaucoma` | **4** | **20.0 %** (`4/20`) | `10.0 %` |
+
+*Resumen `dev` (V2): Exactitud = **`77.5 %`** (`31/40`) · Sensibilidad = **`75.0 %`** · Especificidad = **`80.0 %`** · **ROC-AUC = `0.833`**.*
+
+#### Conjunto `test` (10 imágenes: 5 `glaucoma` + 5 `normal`)
+
+| Categoría | Definición (Real → Predicho) | N.º imágenes | % sobre su clase real | % sobre el total (10) |
+| :--- | :--- | :---: | :---: | :---: |
+| **VP** | `Glaucoma` → `Glaucoma` | **4** | **80.0 %** (`4/5`) | `40.0 %` |
+| **FN** | `Glaucoma` → `Ojo sano` | **1** | **20.0 %** (`1/5`) | `10.0 %` |
+| **VN** | `Ojo sano` → `Ojo sano` | **3** | **60.0 %** (`3/5`) | `30.0 %` |
+| **FP** | `Ojo sano` → `Glaucoma` | **2** | **40.0 %** (`2/5`) | `20.0 %` |
+
+*Resumen `test` (V2): Exactitud = **`70.0 %`** (`7/10`) · Sensibilidad = **`80.0 %`** · Especificidad = **`60.0 %`** · **ROC-AUC = `0.680`** (el único falso negativo, `g0016`, se debe a un fallo de localización de la ROI con `Disco Dice = 0.000`).*
+
+---
+
+### 8.3. Salida esperada vs. salida obtenida por imagen — Variante 2
+
+#### Lote `test` (10 imágenes)
+
+| Imagen | Salida esperada (GT) | CDR GT | CDR obtenido (V2) | Salida real (predicha) | Resultado |
+| :--- | :--- | :---: | :---: | :--- | :---: |
+| `g0003` | Glaucoma | `0.791` | `0.706` | Glaucoma | **VP** |
+| `g0010` | Glaucoma | `0.631` | `0.734` | Glaucoma | **VP** |
+| `g0015` | Glaucoma | `0.512` | `0.620` | Glaucoma | **VP** |
+| `g0016` | Glaucoma | `0.705` | `0.471` | Ojo sano | **FN** |
+| `g0037` | Glaucoma | `0.592` | `0.610` | Glaucoma | **VP** |
+| `n0163` | Ojo sano | `0.591` | `0.558` | Ojo sano | **VN** |
+| `n0206` | Ojo sano | `0.489` | `0.556` | Ojo sano | **VN** |
+| `n0237` | Ojo sano | `0.495` | `0.596` | Glaucoma | **FP** |
+| `n0251` | Ojo sano | `0.488` | `0.760` | Glaucoma | **FP** |
+| `n0253` | Ojo sano | `0.422` | `0.445` | Ojo sano | **VN** |
+
+#### Lote `dev` (40 imágenes)
+
+| Imagen | Salida esperada (GT) | CDR GT | CDR obtenido (V2) | Salida real (predicha) | Resultado |
+| :--- | :--- | :---: | :---: | :--- | :---: |
+| `g0001` | Glaucoma | `0.624` | `0.617` | Glaucoma | **VP** |
+| `g0002` | Glaucoma | `0.803` | `0.632` | Glaucoma | **VP** |
+| `g0004` | Glaucoma | `0.668` | `0.661` | Glaucoma | **VP** |
+| `g0007` | Glaucoma | `0.773` | `0.649` | Glaucoma | **VP** |
+| `g0008` | Glaucoma | `0.461` | `0.535` | Ojo sano | **FN** |
+| `g0009` | Glaucoma | `0.507` | `0.565` | Ojo sano | **FN** |
+| `g0011` | Glaucoma | `0.677` | `0.609` | Glaucoma | **VP** |
+| `g0013` | Glaucoma | `0.570` | `0.494` | Ojo sano | **FN** |
+| `g0014` | Glaucoma | `0.777` | `0.528` | Ojo sano | **FN** |
+| `g0017` | Glaucoma | `0.703` | `0.569` | Glaucoma | **VP** |
+| `g0018` | Glaucoma | `0.895` | `0.622` | Glaucoma | **VP** |
+| `g0021` | Glaucoma | `0.562` | `0.598` | Glaucoma | **VP** |
+| `g0023` | Glaucoma | `0.547` | `0.607` | Glaucoma | **VP** |
+| `g0024` | Glaucoma | `0.699` | `0.696` | Glaucoma | **VP** |
+| `g0026` | Glaucoma | `0.888` | `0.711` | Glaucoma | **VP** |
+| `g0029` | Glaucoma | `0.637` | `0.546` | Ojo sano | **FN** |
+| `g0032` | Glaucoma | `0.570` | `0.584` | Glaucoma | **VP** |
+| `g0034` | Glaucoma | `0.858` | `0.708` | Glaucoma | **VP** |
+| `g0035` | Glaucoma | `0.832` | `0.702` | Glaucoma | **VP** |
+| `g0036` | Glaucoma | `0.800` | `0.763` | Glaucoma | **VP** |
+| `n0013` | Ojo sano | `0.440` | `0.597` | Glaucoma | **FP** |
+| `n0022` | Ojo sano | `0.499` | `0.545` | Ojo sano | **VN** |
+| `n0023` | Ojo sano | `0.504` | `0.522` | Ojo sano | **VN** |
+| `n0074` | Ojo sano | `0.413` | `0.471` | Ojo sano | **VN** |
+| `n0113` | Ojo sano | `0.575` | `0.568` | Ojo sano | **VN** |
+| `n0127` | Ojo sano | `0.538` | `0.521` | Ojo sano | **VN** |
+| `n0138` | Ojo sano | `0.461` | `0.535` | Ojo sano | **VN** |
+| `n0142` | Ojo sano | `0.372` | `0.549` | Ojo sano | **VN** |
+| `n0148` | Ojo sano | `0.363` | `0.368` | Ojo sano | **VN** |
+| `n0196` | Ojo sano | `0.479` | `0.762` | Glaucoma | **FP** |
+| `n0205` | Ojo sano | `0.463` | `0.458` | Ojo sano | **VN** |
+| `n0210` | Ojo sano | `0.420` | `0.538` | Ojo sano | **VN** |
+| `n0223` | Ojo sano | `0.475` | `0.331` | Ojo sano | **VN** |
+| `n0230` | Ojo sano | `0.644` | `0.607` | Glaucoma | **FP** |
+| `n0249` | Ojo sano | `0.471` | `0.572` | Glaucoma | **FP** |
+| `n0293` | Ojo sano | `0.443` | `0.506` | Ojo sano | **VN** |
+| `n0313` | Ojo sano | `0.518` | `0.511` | Ojo sano | **VN** |
+| `n0345` | Ojo sano | `0.452` | `0.543` | Ojo sano | **VN** |
+| `n0349` | Ojo sano | `0.434` | `0.508` | Ojo sano | **VN** |
+| `n0360` | Ojo sano | `0.401` | `0.498` | Ojo sano | **VN** |
+
+---
+
+## 9. Seguimiento de pruebas y próximos pasos
 
 - **Estructura actual del código:**
-  - `main_v1.py` — Variante 1 (Otsu 2 etapas + preprocesado copa + *Convex Hull* + Hough ponderado por centro).
-  - `main_v2.py` — Variante 2 (Disco Otsu/Hough + Copa por perfiles radiales RGB en la mitad limpia).
-  - `auxiliares.py` — Funciones de carga/guardado, corrección de iluminación, Otsu, morfología, *Convex Hull*, Hough (clásico y ponderado) y perfiles radiales RGB.
-  - `visualizacion.py` — Generación de figuras para V1 y V2 e impresión estructurada de tablas y guía de métricas por terminal.
-  - `metricas.py` y `evaluar.py` — Evaluación cuantitativa sobre `split.json` para ambas versiones (`python evaluar.py --version v1|v2 --split dev`).
+  - `main_v1.py` — Variante 1 (Otsu 2 etapas + preprocesado copa + *Convex Hull* + Hough ponderado por centro + diagnóstico final `Ojo sano` / `Glaucoma`).
+  - `main_v2.py` — Variante 2 (Disco Otsu/Hough + Copa por perfiles radiales RGB en la mitad limpia + diagnóstico final `Ojo sano` / `Glaucoma`).
+  - `auxiliares.py` — Funciones de carga/guardado (incluyendo `index.json`), corrección de iluminación, Otsu, morfología, *Convex Hull*, Hough (clásico y ponderado) y perfiles radiales RGB.
+  - `visualizacion.py` — Generación de figuras para V1 y V2, curva ROC (`crearFiguraCurvaRoc`) e impresión estructurada de tablas y guía de métricas por terminal.
+  - `metricas.py` y `evaluar.py` — Evaluación cuantitativa, clasificación binaria por Youden, matriz de confusión y curva ROC + ROC-AUC sobre `split.json` (`python evaluar.py --version v1|v2 --split dev|test|ambos`).
 - **Pendiente de abordar:**
   - Comparar visualmente y analizar en detalle `main_v1.py` vs. `main_v2.py` en `dev` (y ajustar si conviene `TAM_CIERRE_VASOS` entre `25` y `60` en V1, o revisar los casos de disco conservador `g0004`, `g0017`, `g0034` que limitan también la copa en V2).
   - Generar los CSV definitivos de `dev` para ambas variantes y documentar la comparativa completa en la memoria.

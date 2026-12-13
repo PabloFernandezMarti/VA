@@ -219,6 +219,144 @@ def evaluarCdr(pred_disco, pred_copa, gt_disco, gt_copa):
     }
 
 
+# --- Clasificación binaria (Ojo sano vs. Glaucoma), matriz de confusión y curva ROC ---
+
+def clasificarGlaucomaCdr(cdr_pred, umbral_cdr):
+    """Clasifica una imagen como glaucoma (1) u ojo sano (0) a partir del CDR vertical."""
+    if cdr_pred is None or np.isnan(cdr_pred):
+        return None, "Indeterminado"
+    es_glaucoma = bool(float(cdr_pred) >= float(umbral_cdr))
+    return (1, "Glaucoma") if es_glaucoma else (0, "Ojo sano")
+
+
+def evaluarClasificacionBinaria(etiquetas_gt, scores_cdr, umbral_cdr):
+    """Calcula VP, VN, FP, FN, porcentajes por clase/total, exactitud, sensibilidad y especificidad."""
+    y_true = np.asarray(etiquetas_gt, dtype=np.int64)
+    scores = np.asarray(scores_cdr, dtype=np.float64)
+    validos = ~np.isnan(scores)
+    y_true = y_true[validos]
+    scores = scores[validos]
+
+    y_pred = (scores >= float(umbral_cdr)).astype(np.int64)
+    vp = int(np.sum((y_true == 1) & (y_pred == 1)))
+    fn = int(np.sum((y_true == 1) & (y_pred == 0)))
+    vn = int(np.sum((y_true == 0) & (y_pred == 0)))
+    fp = int(np.sum((y_true == 0) & (y_pred == 1)))
+
+    n_glaucoma = vp + fn
+    n_normal = vn + fp
+    n_total = n_glaucoma + n_normal
+
+    sensibilidad = (vp / n_glaucoma) if n_glaucoma > 0 else np.nan
+    especificidad = (vn / n_normal) if n_normal > 0 else np.nan
+    exactitud = ((vp + vn) / n_total) if n_total > 0 else np.nan
+    youden_j = (sensibilidad + especificidad - 1.0) if (n_glaucoma > 0 and n_normal > 0) else np.nan
+
+    return {
+        "umbral_cdr": float(umbral_cdr),
+        "vp": vp,
+        "fn": fn,
+        "vn": vn,
+        "fp": fp,
+        "n_glaucoma": n_glaucoma,
+        "n_normal": n_normal,
+        "n_total": n_total,
+        "pct_vp_clase": (100.0 * vp / n_glaucoma) if n_glaucoma > 0 else np.nan,
+        "pct_fn_clase": (100.0 * fn / n_glaucoma) if n_glaucoma > 0 else np.nan,
+        "pct_vn_clase": (100.0 * vn / n_normal) if n_normal > 0 else np.nan,
+        "pct_fp_clase": (100.0 * fp / n_normal) if n_normal > 0 else np.nan,
+        "pct_vp_total": (100.0 * vp / n_total) if n_total > 0 else np.nan,
+        "pct_fn_total": (100.0 * fn / n_total) if n_total > 0 else np.nan,
+        "pct_vn_total": (100.0 * vn / n_total) if n_total > 0 else np.nan,
+        "pct_fp_total": (100.0 * fp / n_total) if n_total > 0 else np.nan,
+        "sensibilidad": float(sensibilidad),
+        "especificidad": float(especificidad),
+        "exactitud": float(exactitud),
+        "youden_j": float(youden_j),
+    }
+
+
+def calcularCurvaRoc(etiquetas_gt, scores_cdr):
+    """Calcula los puntos (FPR, TPR), umbrales y el área bajo la curva ROC (ROC-AUC)."""
+    y_true = np.asarray(etiquetas_gt, dtype=np.int64)
+    scores = np.asarray(scores_cdr, dtype=np.float64)
+    validos = ~np.isnan(scores)
+    y_true = y_true[validos]
+    scores = scores[validos]
+
+    n_pos = int(np.sum(y_true == 1))
+    n_neg = int(np.sum(y_true == 0))
+    if n_pos == 0 or n_neg == 0:
+        return {
+            "fpr": np.array([0.0, 1.0], dtype=np.float64),
+            "tpr": np.array([0.0, 1.0], dtype=np.float64),
+            "umbrales": np.array([np.inf, -np.inf], dtype=np.float64),
+            "auc": np.nan,
+        }
+
+    # Evaluar todos los umbrales únicos en orden descendente (gestiona empates con segmentos diagonales exactos)
+    unicos = np.unique(scores)[::-1]
+    umbrales = np.concatenate(([np.inf], unicos, [-np.inf]))
+    fprs = np.empty(umbrales.size, dtype=np.float64)
+    tprs = np.empty(umbrales.size, dtype=np.float64)
+
+    for idx, umbral in enumerate(umbrales):
+        pred_pos = scores >= umbral
+        tprs[idx] = np.sum(pred_pos & (y_true == 1)) / n_pos
+        fprs[idx] = np.sum(pred_pos & (y_true == 0)) / n_neg
+
+    # Área bajo la curva por regla del trapecio (compatible con NumPy 1.x y 2.x)
+    auc = float(np.sum(np.diff(fprs) * 0.5 * (tprs[:-1] + tprs[1:])))
+    return {
+        "fpr": fprs,
+        "tpr": tprs,
+        "umbrales": umbrales,
+        "auc": auc,
+    }
+
+
+def elegirUmbralYouden(etiquetas_gt, scores_cdr):
+    """Elige el umbral de CDR que maximiza el índice de Youden (J = Sensibilidad + Especificidad - 1)."""
+    y_true = np.asarray(etiquetas_gt, dtype=np.int64)
+    scores = np.asarray(scores_cdr, dtype=np.float64)
+    validos = ~np.isnan(scores)
+    y_true = y_true[validos]
+    scores = scores[validos]
+
+    n_pos = int(np.sum(y_true == 1))
+    n_neg = int(np.sum(y_true == 0))
+    if n_pos == 0 or n_neg == 0:
+        return {"umbral_cdr": 0.60, "youden_j": np.nan, "sensibilidad": np.nan, "especificidad": np.nan}
+
+    # Punto medio entre medias de clase para desempatar cortes equivalentes con igual equilibrio
+    punto_medio_clases = 0.5 * (float(np.mean(scores[y_true == 1])) + float(np.mean(scores[y_true == 0])))
+    ordenados = np.unique(scores)
+    if ordenados.size == 1:
+        candidatos = np.array([float(ordenados[0])], dtype=np.float64)
+    else:
+        medios = 0.5 * (ordenados[:-1] + ordenados[1:])
+        candidatos = np.concatenate(([ordenados[0] - 1e-3], medios, [ordenados[-1] + 1e-3]))
+
+    mejor = None
+    for umbral in candidatos:
+        pred_pos = scores >= umbral
+        sens = float(np.sum(pred_pos & (y_true == 1)) / n_pos)
+        esp = float(np.sum((~pred_pos) & (y_true == 0)) / n_neg)
+        j = sens + esp - 1.0
+        # Priorizar: 1) mayor J; 2) mayor equilibrio |sens - esp|; 3) cercanía al punto medio entre medias de clase
+        clave = (round(j, 12), -round(abs(sens - esp), 12), -abs(float(umbral) - punto_medio_clases))
+        if mejor is None or clave > mejor[0]:
+            mejor = (clave, float(umbral), j, sens, esp)
+
+    _, umbral_opt, j_opt, sens_opt, esp_opt = mejor
+    return {
+        "umbral_cdr": umbral_opt,
+        "youden_j": float(j_opt),
+        "sensibilidad": float(sens_opt),
+        "especificidad": float(esp_opt),
+    }
+
+
 # --- Evaluación conjunta ---
 
 def evaluarSegmentacion(pred_disco, pred_copa, gt_disco, gt_copa, caja_roi=None, tolerancia_px=5.0):

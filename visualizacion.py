@@ -393,6 +393,10 @@ def imprimirGuiaMetricas(tolerancia_px=5.0):
          "Cociente altura_copa / altura_disco, su diferencia con el GT y error absoluto.",
          "Indicador clínico de glaucoma; el signo indica sesgo y |err|/MAE la magnitud.",
          "Altura vertical (px) de las máscaras de copa y disco (predichas y GT)."),
+        ("ROC-AUC / Youden (J)",
+         "Capacidad del CDR para separar ojos sanos de glaucoma en todos los umbrales.",
+         "Elegir el corte óptimo en dev (J = Sensibilidad + Especificidad - 1) y evaluar discriminación.",
+         "CDR predicho y etiqueta real de diagnóstico (normal=0, glaucoma=1) en index.json."),
     ]
     for nombre, mide, uso, datos in guia:
         print(f"  * {nombre}:")
@@ -545,6 +549,44 @@ def crearFigurasV2(img_rgb, loc, otsu_disco, hough_disco, copa_radial, metricas_
             loc, otsu_disco, hough_disco, copa_radial, metricas_otsu_disco, metricas_final,
         ),
     }
+
+
+def crearFiguraCurvaRoc(curvas_por_lote, titulo="Curva ROC — Detección de Glaucoma por CDR"):
+    """Genera la figura de curva ROC con ROC-AUC y punto operativo (umbral Youden) por lote."""
+    figura, eje = plt.subplots(figsize=(8.2, 6.5), num=titulo)
+    eje.plot([0.0, 1.0], [0.0, 1.0], color="gray", ls="--", lw=1.4, label="Azar (ROC-AUC = 0.500)")
+
+    paleta = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd"]
+    for idx, item in enumerate(curvas_por_lote):
+        color = paleta[idx % len(paleta)]
+        roc = item["roc"]
+        clas = item["clasificacion"]
+        nombre = item["nombre"]
+        etiqueta = f"{nombre} (ROC-AUC = {roc['auc']:.3f})"
+        eje.plot(roc["fpr"], roc["tpr"], color=color, lw=2.4, label=etiqueta)
+
+        # Marcar el punto operativo correspondiente al umbral de CDR seleccionado
+        if clas is not None and not np.isnan(clas["sensibilidad"]) and not np.isnan(clas["especificidad"]):
+            fpr_op = 1.0 - clas["especificidad"]
+            tpr_op = clas["sensibilidad"]
+            eje.scatter(
+                [fpr_op], [tpr_op],
+                color=color, s=85, zorder=6, edgecolors="black", linewidths=1.1,
+                label=(
+                    f"  Punto {nombre} (CDR ≥ {clas['umbral_cdr']:.3f}: "
+                    f"Sens={100 * tpr_op:.1f}%, Esp={100 * clas['especificidad']:.1f}%)"
+                ),
+            )
+
+    eje.set_xlim(-0.02, 1.02)
+    eje.set_ylim(-0.02, 1.04)
+    eje.set_xlabel("Tasa de Falsos Positivos (FPR = 1 − Especificidad)", fontsize=10.5)
+    eje.set_ylabel("Tasa de Verdaderos Positivos (TPR = Sensibilidad)", fontsize=10.5)
+    eje.set_title(titulo, fontsize=12, fontweight="bold")
+    eje.grid(True, linestyle=":", alpha=0.55)
+    eje.legend(loc="lower right", fontsize=8.8, frameon=True, framealpha=0.92)
+    figura.tight_layout()
+    return figura
 
 
 # --- Orquestador de figuras ---

@@ -27,3 +27,5 @@ copa_bf_score: 0.0
 cdr_pred: 0.6494
 cdr_gt: 0.7726
 cdr_abs_error: 0.1232
+umbral_cdr_glaucoma: 0.5681
+diagnostico_pred: Glaucoma

@@ -1,3 +1,4 @@
+import json
 import os
 import cv2
 import numpy as np
@@ -47,6 +48,19 @@ def guardarEjecucion(figuras, parametros=None, carpeta_base="ejecuciones"):
                 archivo.write(f"{clave}: {valor}\n")
 
     print(f"Ejecución guardada en: {carpeta}")
+
+
+def cargarEtiquetasIndice(ruta_index):
+    """Carga el diccionario {id_imagen: {'label': 0|1, 'label_text': str}} desde index.json."""
+    if not ruta_index or not os.path.exists(ruta_index):
+        return {}
+    with open(ruta_index, encoding="utf-8") as archivo:
+        datos = json.load(archivo)
+    return {
+        clave: valor
+        for clave, valor in datos.items()
+        if isinstance(valor, dict) and "label" in valor
+    }
 
 
 def redondearSeguro(valor, decimales=4):

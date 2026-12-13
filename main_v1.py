@@ -5,6 +5,7 @@ import matplotlib.pyplot as plt
 from auxiliares import (
     bordesGuiaMitadLimpia,
     calcularUmbralOtsu,
+    cargarEtiquetasIndice,
     cargarImagenYgt,
     componentePrincipal,
     corregirIluminacionGaussFov,
@@ -18,7 +19,7 @@ from auxiliares import (
     preprocesarCanalCopa,
     redondearSeguro,
 )
-from metricas import evaluarLocalizacion, evaluarSegmentacion
+from metricas import clasificarGlaucomaCdr, evaluarLocalizacion, evaluarSegmentacion
 from visualizacion import crearFiguras, imprimirGuiaMetricas, imprimirSeccion, imprimirTabla
 
 
@@ -26,8 +27,10 @@ from visualizacion import crearFiguras, imprimirGuiaMetricas, imprimirSeccion, i
 
 RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0007.jpg"
 CARPETA_MASCARAS = "./VA_P2_Public_Dataset/Masks"
+RUTA_INDEX = "./VA_P2_Public_Dataset/index.json"
 CARPETA_SALIDA = "ejecuciones"
 ETIQUETA_METODO = "v1_otsu_convex_hull_hough"
+UMBRAL_CDR_GLAUCOMA = 0.5100  # Umbral CDR calibrado en dev (Youden) para Variante 1
 
 ESPEJO_HORIZONTAL = False     # Simula un ojo reflejado (disco en el lado opuesto)
 SIGMA_GAUSS = 50              # Suavizado para localizar el brillo máximo del disco
@@ -323,6 +326,20 @@ def imprimirResumen(nombre_img, loc, otsu, hough, metricas_loc, metricas_otsu, m
     # 5. Guía explicativa de las métricas
     imprimirGuiaMetricas(tolerancia_px=tol)
 
+    # 6. Resultado diagnóstico final (Ojo sano / Glaucoma)
+    cdr_final = metricas_hough["cdr"]["cdr_pred"]
+    _, diag_pred = clasificarGlaucomaCdr(cdr_final, UMBRAL_CDR_GLAUCOMA)
+    etiquetas = cargarEtiquetasIndice(RUTA_INDEX)
+    info_gt = etiquetas.get(nombre_img)
+    imprimirSeccion("RESULTADO DE LA EJECUCIÓN (DIAGNÓSTICO POR CDR)")
+    print(f"  * Imagen                : {nombre_img}")
+    print(f"  * CDR vertical predicho : {cdr_final:.3f} (umbral Youden = {UMBRAL_CDR_GLAUCOMA:.4f})")
+    print(f"  * Predicción del sistema: {diag_pred.upper()}")
+    if info_gt is not None:
+        etiqueta_real = "Glaucoma" if info_gt["label"] == 1 else "Ojo sano"
+        estado = "ACIERTO" if diag_pred == etiqueta_real else "ERROR"
+        print(f"  * Etiqueta real (GT)    : {etiqueta_real} [{estado}]")
+
 
 def main():
     """Ejecuta el flujo completo sobre RUTA_IMAGEN, guarda resultados y muestra las figuras."""
@@ -434,6 +451,8 @@ def main():
         "hough_cdr_pred": redondearSeguro(metricas_hough["cdr"]["cdr_pred"], 4),
         "hough_cdr_gt": redondearSeguro(metricas_hough["cdr"]["cdr_gt"], 4),
         "hough_cdr_abs_error": redondearSeguro(metricas_hough["cdr"]["error_abs_cdr"], 4),
+        "umbral_cdr_glaucoma": UMBRAL_CDR_GLAUCOMA,
+        "diagnostico_pred": clasificarGlaucomaCdr(metricas_hough["cdr"]["cdr_pred"], UMBRAL_CDR_GLAUCOMA)[1],
     }, carpeta_base=CARPETA_SALIDA)
 
     plt.show()
