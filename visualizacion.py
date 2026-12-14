@@ -86,7 +86,7 @@ def crearFiguraCanalesYRoi(img_rgb, loc, config):
         (loc["b"], "Canal B original", "gray"),
         (loc["fondo_r"], f"Fondo R estimado (Gauss FOV σ={config['sigma_fondo']})", "gray"),
         (loc["r_corr"], "Canal R corregido (R - fondo + 128)", "gray"),
-        (loc["suavizado"], f"Mapa localización (G+R)/2 + Gauss σ={config['sigma_gauss']}", "inferno"),
+        (loc["suavizado"], f"Mapa DoG (G+R)/2 (σ={config['sigma_gauss']}−{config['sigma_fondo']}, sin mesetas)", "inferno"),
         (img_con_roi, f"ROI recortada ({config['tam_roi']}×{config['tam_roi']})", None),
     ]
     for indice, (eje, (imagen, titulo, mapa_color)) in enumerate(zip(ejes.ravel(), paneles)):

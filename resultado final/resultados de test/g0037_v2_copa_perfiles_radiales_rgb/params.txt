@@ -1,0 +1,33 @@
+imagen: g0037
+split: test
+metodo_tag: v2_copa_perfiles_radiales_rgb
+metodo: DoG FOV (localización) + Gauss FOV (R) + Otsu/Hough Disco + Copa por Perfiles Radiales RGB (V2)
+espejo_horizontal: False
+lado_radios: derecha
+num_radios_copa: 9
+angulo_max_radios: 80
+tam_cierre_1d_radio: 11
+fraccion_salto_rim: 0.3
+ratio_copa_mediana: 0.6329
+ratio_copa_media: 0.6385
+sigma_gauss: 50
+sigma_fondo: 150
+umbral_otsu_r: 165.0
+centroide: (422, 918)
+error_centroide_px: 46.89
+cobertura_disco_roi: 1.0
+elipse_disco: (263.3, 296.7, 147.9, 125.0, -14.3, 42.0)
+elipse_copa: (263.3, 296.7, 93.6, 79.1, -14.3, 9.0)
+disco_dice: 0.7968
+disco_assd_px: 30.56
+disco_hd95_px: 47.71
+copa_dice: 0.8421
+copa_assd_px: 14.57
+copa_hd95_px: 37.58
+copa_bf_score: 0.3108
+cdr_pred: 0.6364
+cdr_gt: 0.5923
+cdr_abs_error: 0.0441
+umbral_cdr_glaucoma: 0.5724
+diagnostico_pred: Glaucoma
+etiqueta_real: Glaucoma

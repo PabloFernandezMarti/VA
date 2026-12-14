@@ -1,0 +1,33 @@
+imagen: g0014
+split: dev
+metodo_tag: v2_copa_perfiles_radiales_rgb
+metodo: DoG FOV (localización) + Gauss FOV (R) + Otsu/Hough Disco + Copa por Perfiles Radiales RGB (V2)
+espejo_horizontal: False
+lado_radios: derecha
+num_radios_copa: 9
+angulo_max_radios: 80
+tam_cierre_1d_radio: 11
+fraccion_salto_rim: 0.3
+ratio_copa_mediana: 0.4557
+ratio_copa_media: 0.4923
+sigma_gauss: 50
+sigma_fondo: 150
+umbral_otsu_r: 154.0
+centroide: (422, 894)
+error_centroide_px: 53.62
+cobertura_disco_roi: 1.0
+elipse_disco: (280.0, 333.3, 146.4, 145.0, 59.9, 40.0)
+elipse_copa: (280.0, 333.3, 66.7, 66.1, 59.9, 9.0)
+disco_dice: 0.8386
+disco_assd_px: 24.77
+disco_hd95_px: 45.61
+copa_dice: 0.3978
+copa_assd_px: 66.87
+copa_hd95_px: 90.0
+copa_bf_score: 0.0
+cdr_pred: 0.4608
+cdr_gt: 0.7775
+cdr_abs_error: 0.3167
+umbral_cdr_glaucoma: 0.5724
+diagnostico_pred: Ojo sano
+etiqueta_real: Glaucoma

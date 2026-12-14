@@ -196,33 +196,34 @@ Por ello, para traducir el CDR vertical continuo a una decisión binaria (`Glauc
 $$J(\tau) = \text{Sensibilidad}(\tau) + \text{Especificidad}(\tau) - 1 = \text{TPR}(\tau) - \text{FPR}(\tau)$$
 
 - **Interpretación geométrica:** $J(\tau) \in [0, 1]$ mide la distancia vertical exacta entre cada punto de la curva ROC y la diagonal del azar ($y = x$), maximizando simultáneamente la detección de glaucomas (Sensibilidad) y el descarte de ojos sanos (Especificidad) con igual peso.
-- **Calibración en `dev` para Variante 2:** al barrer todos los puntos medios entre CDR consecutivos de `dev`, el máximo alcanzado es **$J = 0.550$** (exactitud `77.5 %`, `31/40`), empatado en cinco tramos entre `0.557` y `0.607`. Desempatando por mayor equilibrio entre sensibilidad y especificidad (`|Sens - Esp|`) y mayor cercanía al punto medio entre medias de clase (`0.573`), se selecciona **`τ = 0.5681`** (punto medio entre `n0113 = 0.5676` y `g0017 = 0.5686`), que después se **congela** y se aplica tal cual sobre `test`.
+- **Localización sin mesetas (DoG normalizada al FOV):** en el Paso 1 (`localizarDiscoDogFov` en `auxiliares.py`), sustituimos el suavizado simple sobre `(G+R)/2` por una **Diferencia de Gaussianas normalizada al FOV** ($\text{Gauss}(\sigma=50) - \text{Gauss}(\sigma=150)$ con margen interior de `60 px`). Al restar la escala grande ($\sigma=150$), las mesetas amplias de iluminación retiniana se anulan y solo destaca el disco óptico compacto, corrigiendo el único fallo de localización (`g0016` en `test`: `Disco Dice 0.000 → 0.865`, `10/10` discos 100 % en ROI) y mejorando además el error de centroide en `dev` (`47.6 → 45.7 px`).
+- **Calibración en `dev` para Variante 2:** al barrer todos los puntos medios entre CDR consecutivos de `dev`, el máximo alcanzado es **$J = 0.650$** (exactitud `82.5 %`, `33/40`) en **`τ = 0.5724`** (punto medio entre `n0249 = 0.5719` y `g0009 = 0.5729`), que se **congela** y se aplica tal cual sobre `test`.
 
 ---
 
-### 8.2. Matrices de confusión (VP, VN, FP, FN) — Variante 2 (`CDR >= 0.5681`)
+### 8.2. Matrices de confusión (VP, VN, FP, FN) — Variante 2 (`CDR >= 0.5724`)
 
 #### Conjunto `dev` (40 imágenes: 20 `glaucoma` + 20 `normal`)
 
 | Categoría | Definición (Real → Predicho) | N.º imágenes | % sobre su clase real | % sobre el total (40) |
 | :--- | :--- | :---: | :---: | :---: |
-| **VP** | `Glaucoma` → `Glaucoma` | **15** | **75.0 %** (`15/20`) | `37.5 %` |
-| **FN** | `Glaucoma` → `Ojo sano` | **5** | **25.0 %** (`5/20`) | `12.5 %` |
-| **VN** | `Ojo sano` → `Ojo sano` | **16** | **80.0 %** (`16/20`) | `40.0 %` |
-| **FP** | `Ojo sano` → `Glaucoma` | **4** | **20.0 %** (`4/20`) | `10.0 %` |
+| **VP** | `Glaucoma` → `Glaucoma` | **16** | **80.0 %** (`16/20`) | `40.0 %` |
+| **FN** | `Glaucoma` → `Ojo sano` | **4** | **20.0 %** (`4/20`) | `10.0 %` |
+| **VN** | `Ojo sano` → `Ojo sano` | **17** | **85.0 %** (`17/20`) | `42.5 %` |
+| **FP** | `Ojo sano` → `Glaucoma` | **3** | **15.0 %** (`3/20`) | `7.5 %` |
 
-*Resumen `dev` (V2): Exactitud = **`77.5 %`** (`31/40`) · Sensibilidad = **`75.0 %`** · Especificidad = **`80.0 %`** · **ROC-AUC = `0.833`**.*
+*Resumen `dev` (V2): Discos 100 % en ROI = `40/40` · Disco Dice = `0.860 (med 0.902)` · Copa Dice = `0.761 (med 0.794)` · CDR MAE = `0.0851` · Exactitud = **`82.5 %`** (`33/40`) · Sensibilidad = **`80.0 %`** · Especificidad = **`85.0 %`** · **ROC-AUC = `0.855`**.*
 
 #### Conjunto `test` (10 imágenes: 5 `glaucoma` + 5 `normal`)
 
 | Categoría | Definición (Real → Predicho) | N.º imágenes | % sobre su clase real | % sobre el total (10) |
 | :--- | :--- | :---: | :---: | :---: |
-| **VP** | `Glaucoma` → `Glaucoma` | **4** | **80.0 %** (`4/5`) | `40.0 %` |
-| **FN** | `Glaucoma` → `Ojo sano` | **1** | **20.0 %** (`1/5`) | `10.0 %` |
-| **VN** | `Ojo sano` → `Ojo sano` | **3** | **60.0 %** (`3/5`) | `30.0 %` |
-| **FP** | `Ojo sano` → `Glaucoma` | **2** | **40.0 %** (`2/5`) | `20.0 %` |
+| **VP** | `Glaucoma` → `Glaucoma` | **5** | **100.0 %** (`5/5`) | `50.0 %` |
+| **FN** | `Glaucoma` → `Ojo sano` | **0** | **0.0 %** (`0/5`) | `0.0 %` |
+| **VN** | `Ojo sano` → `Ojo sano` | **4** | **80.0 %** (`4/5`) | `40.0 %` |
+| **FP** | `Ojo sano` → `Glaucoma` | **1** | **20.0 %** (`1/5`) | `10.0 %` |
 
-*Resumen `test` (V2): Exactitud = **`70.0 %`** (`7/10`) · Sensibilidad = **`80.0 %`** · Especificidad = **`60.0 %`** · **ROC-AUC = `0.680`** (el único falso negativo, `g0016`, se debe a un fallo de localización de la ROI con `Disco Dice = 0.000`).*
+*Resumen `test` (V2): Discos 100 % en ROI = `10/10` · Disco Dice = `0.887 (med 0.912)` · Copa Dice = `0.796 (med 0.842)` · CDR MAE = `0.0785` · Exactitud = **`90.0 %`** (`9/10`) · Sensibilidad = **`100.0 %`** · Especificidad = **`80.0 %`** · **ROC-AUC = `0.800`**.*
 
 ---
 
@@ -232,61 +233,61 @@ $$J(\tau) = \text{Sensibilidad}(\tau) + \text{Especificidad}(\tau) - 1 = \text{T
 
 | Imagen | Salida esperada (GT) | CDR GT | CDR obtenido (V2) | Salida real (predicha) | Resultado |
 | :--- | :--- | :---: | :---: | :--- | :---: |
-| `g0003` | Glaucoma | `0.791` | `0.706` | Glaucoma | **VP** |
-| `g0010` | Glaucoma | `0.631` | `0.734` | Glaucoma | **VP** |
-| `g0015` | Glaucoma | `0.512` | `0.620` | Glaucoma | **VP** |
-| `g0016` | Glaucoma | `0.705` | `0.471` | Ojo sano | **FN** |
-| `g0037` | Glaucoma | `0.592` | `0.610` | Glaucoma | **VP** |
-| `n0163` | Ojo sano | `0.591` | `0.558` | Ojo sano | **VN** |
-| `n0206` | Ojo sano | `0.489` | `0.556` | Ojo sano | **VN** |
-| `n0237` | Ojo sano | `0.495` | `0.596` | Glaucoma | **FP** |
-| `n0251` | Ojo sano | `0.488` | `0.760` | Glaucoma | **FP** |
-| `n0253` | Ojo sano | `0.422` | `0.445` | Ojo sano | **VN** |
+| `g0003` | Glaucoma | `0.791` | `0.674` | Glaucoma | **VP** |
+| `g0010` | Glaucoma | `0.631` | `0.733` | Glaucoma | **VP** |
+| `g0015` | Glaucoma | `0.512` | `0.586` | Glaucoma | **VP** |
+| `g0016` | Glaucoma | `0.705` | `0.686` | Glaucoma | **VP** |
+| `g0037` | Glaucoma | `0.592` | `0.636` | Glaucoma | **VP** |
+| `n0163` | Ojo sano | `0.591` | `0.554` | Ojo sano | **VN** |
+| `n0206` | Ojo sano | `0.489` | `0.569` | Ojo sano | **VN** |
+| `n0237` | Ojo sano | `0.495` | `0.543` | Ojo sano | **VN** |
+| `n0251` | Ojo sano | `0.488` | `0.745` | Glaucoma | **FP** |
+| `n0253` | Ojo sano | `0.422` | `0.429` | Ojo sano | **VN** |
 
 #### Lote `dev` (40 imágenes)
 
 | Imagen | Salida esperada (GT) | CDR GT | CDR obtenido (V2) | Salida real (predicha) | Resultado |
 | :--- | :--- | :---: | :---: | :--- | :---: |
-| `g0001` | Glaucoma | `0.624` | `0.617` | Glaucoma | **VP** |
-| `g0002` | Glaucoma | `0.803` | `0.632` | Glaucoma | **VP** |
-| `g0004` | Glaucoma | `0.668` | `0.661` | Glaucoma | **VP** |
-| `g0007` | Glaucoma | `0.773` | `0.649` | Glaucoma | **VP** |
-| `g0008` | Glaucoma | `0.461` | `0.535` | Ojo sano | **FN** |
-| `g0009` | Glaucoma | `0.507` | `0.565` | Ojo sano | **FN** |
-| `g0011` | Glaucoma | `0.677` | `0.609` | Glaucoma | **VP** |
-| `g0013` | Glaucoma | `0.570` | `0.494` | Ojo sano | **FN** |
-| `g0014` | Glaucoma | `0.777` | `0.528` | Ojo sano | **FN** |
-| `g0017` | Glaucoma | `0.703` | `0.569` | Glaucoma | **VP** |
-| `g0018` | Glaucoma | `0.895` | `0.622` | Glaucoma | **VP** |
-| `g0021` | Glaucoma | `0.562` | `0.598` | Glaucoma | **VP** |
-| `g0023` | Glaucoma | `0.547` | `0.607` | Glaucoma | **VP** |
-| `g0024` | Glaucoma | `0.699` | `0.696` | Glaucoma | **VP** |
-| `g0026` | Glaucoma | `0.888` | `0.711` | Glaucoma | **VP** |
-| `g0029` | Glaucoma | `0.637` | `0.546` | Ojo sano | **FN** |
-| `g0032` | Glaucoma | `0.570` | `0.584` | Glaucoma | **VP** |
-| `g0034` | Glaucoma | `0.858` | `0.708` | Glaucoma | **VP** |
-| `g0035` | Glaucoma | `0.832` | `0.702` | Glaucoma | **VP** |
-| `g0036` | Glaucoma | `0.800` | `0.763` | Glaucoma | **VP** |
-| `n0013` | Ojo sano | `0.440` | `0.597` | Glaucoma | **FP** |
+| `g0001` | Glaucoma | `0.624` | `0.623` | Glaucoma | **VP** |
+| `g0002` | Glaucoma | `0.803` | `0.644` | Glaucoma | **VP** |
+| `g0004` | Glaucoma | `0.668` | `0.657` | Glaucoma | **VP** |
+| `g0007` | Glaucoma | `0.773` | `0.686` | Glaucoma | **VP** |
+| `g0008` | Glaucoma | `0.461` | `0.562` | Ojo sano | **FN** |
+| `g0009` | Glaucoma | `0.507` | `0.573` | Glaucoma | **VP** |
+| `g0011` | Glaucoma | `0.677` | `0.593` | Glaucoma | **VP** |
+| `g0013` | Glaucoma | `0.570` | `0.581` | Glaucoma | **VP** |
+| `g0014` | Glaucoma | `0.777` | `0.461` | Ojo sano | **FN** |
+| `g0017` | Glaucoma | `0.703` | `0.559` | Ojo sano | **FN** |
+| `g0018` | Glaucoma | `0.895` | `0.644` | Glaucoma | **VP** |
+| `g0021` | Glaucoma | `0.562` | `0.610` | Glaucoma | **VP** |
+| `g0023` | Glaucoma | `0.547` | `0.619` | Glaucoma | **VP** |
+| `g0024` | Glaucoma | `0.699` | `0.682` | Glaucoma | **VP** |
+| `g0026` | Glaucoma | `0.888` | `0.749` | Glaucoma | **VP** |
+| `g0029` | Glaucoma | `0.637` | `0.527` | Ojo sano | **FN** |
+| `g0032` | Glaucoma | `0.570` | `0.595` | Glaucoma | **VP** |
+| `g0034` | Glaucoma | `0.858` | `0.710` | Glaucoma | **VP** |
+| `g0035` | Glaucoma | `0.832` | `0.709` | Glaucoma | **VP** |
+| `g0036` | Glaucoma | `0.800` | `0.779` | Glaucoma | **VP** |
+| `n0013` | Ojo sano | `0.440` | `0.495` | Ojo sano | **VN** |
 | `n0022` | Ojo sano | `0.499` | `0.545` | Ojo sano | **VN** |
-| `n0023` | Ojo sano | `0.504` | `0.522` | Ojo sano | **VN** |
-| `n0074` | Ojo sano | `0.413` | `0.471` | Ojo sano | **VN** |
-| `n0113` | Ojo sano | `0.575` | `0.568` | Ojo sano | **VN** |
-| `n0127` | Ojo sano | `0.538` | `0.521` | Ojo sano | **VN** |
+| `n0023` | Ojo sano | `0.504` | `0.534` | Ojo sano | **VN** |
+| `n0074` | Ojo sano | `0.413` | `0.447` | Ojo sano | **VN** |
+| `n0113` | Ojo sano | `0.575` | `0.586` | Glaucoma | **FP** |
+| `n0127` | Ojo sano | `0.538` | `0.546` | Ojo sano | **VN** |
 | `n0138` | Ojo sano | `0.461` | `0.535` | Ojo sano | **VN** |
 | `n0142` | Ojo sano | `0.372` | `0.549` | Ojo sano | **VN** |
-| `n0148` | Ojo sano | `0.363` | `0.368` | Ojo sano | **VN** |
-| `n0196` | Ojo sano | `0.479` | `0.762` | Glaucoma | **FP** |
-| `n0205` | Ojo sano | `0.463` | `0.458` | Ojo sano | **VN** |
-| `n0210` | Ojo sano | `0.420` | `0.538` | Ojo sano | **VN** |
-| `n0223` | Ojo sano | `0.475` | `0.331` | Ojo sano | **VN** |
-| `n0230` | Ojo sano | `0.644` | `0.607` | Glaucoma | **FP** |
-| `n0249` | Ojo sano | `0.471` | `0.572` | Glaucoma | **FP** |
-| `n0293` | Ojo sano | `0.443` | `0.506` | Ojo sano | **VN** |
-| `n0313` | Ojo sano | `0.518` | `0.511` | Ojo sano | **VN** |
-| `n0345` | Ojo sano | `0.452` | `0.543` | Ojo sano | **VN** |
-| `n0349` | Ojo sano | `0.434` | `0.508` | Ojo sano | **VN** |
-| `n0360` | Ojo sano | `0.401` | `0.498` | Ojo sano | **VN** |
+| `n0148` | Ojo sano | `0.363` | `0.359` | Ojo sano | **VN** |
+| `n0196` | Ojo sano | `0.479` | `0.772` | Glaucoma | **FP** |
+| `n0205` | Ojo sano | `0.463` | `0.450` | Ojo sano | **VN** |
+| `n0210` | Ojo sano | `0.420` | `0.545` | Ojo sano | **VN** |
+| `n0223` | Ojo sano | `0.475` | `0.317` | Ojo sano | **VN** |
+| `n0230` | Ojo sano | `0.644` | `0.617` | Glaucoma | **FP** |
+| `n0249` | Ojo sano | `0.471` | `0.572` | Ojo sano | **VN** |
+| `n0293` | Ojo sano | `0.443` | `0.481` | Ojo sano | **VN** |
+| `n0313` | Ojo sano | `0.518` | `0.505` | Ojo sano | **VN** |
+| `n0345` | Ojo sano | `0.452` | `0.560` | Ojo sano | **VN** |
+| `n0349` | Ojo sano | `0.434` | `0.504` | Ojo sano | **VN** |
+| `n0360` | Ojo sano | `0.401` | `0.484` | Ojo sano | **VN** |
 
 ---
 

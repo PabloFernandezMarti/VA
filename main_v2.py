@@ -15,6 +15,7 @@ from auxiliares import (
     guardarEjecucion,
     houghElipse,
     limpiarBordes,
+    localizarDiscoDogFov,
     redondearSeguro,
 )
 from metricas import clasificarGlaucomaCdr, evaluarLocalizacion, evaluarSegmentacion
@@ -23,12 +24,12 @@ from visualizacion import crearFigurasV2, imprimirSeccion, imprimirTabla
 
 # --- Configuración general (Variante 2: Copa por Perfiles Radiales RGB) ---
 
-RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0021.jpg"
+RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0016.jpg"
 CARPETA_MASCARAS = "./VA_P2_Public_Dataset/Masks"
 RUTA_INDEX = "./VA_P2_Public_Dataset/index.json"
 CARPETA_SALIDA = "ejecuciones"
 ETIQUETA_METODO = "v2_copa_perfiles_radiales_rgb"
-UMBRAL_CDR_GLAUCOMA = 0.5681  # Umbral CDR calibrado en dev (índice de Youden) para Variante 2
+UMBRAL_CDR_GLAUCOMA = 0.5724  # Umbral CDR calibrado en dev (índice de Youden) para Variante 2
 
 ESPEJO_HORIZONTAL = False     # Simula un ojo reflejado (disco en el lado opuesto)
 SIGMA_GAUSS = 50              # Suavizado para localizar el brillo máximo del disco
@@ -59,8 +60,9 @@ def localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, sigma_gauss=SIGMA_GAUSS, t
         r, sigma_fondo=sigma_fondo, umbral_fov=umbral_fov,
     )
 
-    suavizado = cv2.GaussianBlur(gr, (0, 0), sigmaX=sigma_gauss)
-    _, _, _, (cx, cy) = cv2.minMaxLoc(suavizado)
+    (cx, cy), suavizado = localizarDiscoDogFov(
+        gr, mascara_fov, sigma_disco=sigma_gauss, sigma_fondo=sigma_fondo,
+    )
 
     alto, ancho = img_rgb.shape[:2]
     mitad = tam_roi // 2
@@ -163,7 +165,7 @@ def imprimirResumenV2(nombre_img, loc, otsu_disco, hough_disco, copa_radial,
     # 1. Operaciones aplicadas
     imprimirSeccion(f"1. OPERACIONES APLICADAS (VARIANTE 2 — PERFILES RGB) — Imagen: {nombre_img}")
     print(f"  * Preprocesado global : Espejo horizontal = {ESPEJO_HORIZONTAL} | Corrección fondo R = Gauss FOV (σ={SIGMA_FONDO}, umbral FOV={UMBRAL_FOV})")
-    print(f"  * Localización y ROI  : Máximo en (G+R)/2 suavizado (Gauss σ={SIGMA_GAUSS}) | Recorte ROI = {TAM_ROI}×{TAM_ROI} px")
+    print(f"  * Localización y ROI  : Máximo DoG en (G+R)/2 (σ={SIGMA_GAUSS}−{SIGMA_FONDO}, sin mesetas) | Recorte ROI = {TAM_ROI}×{TAM_ROI} px")
     print(f"  * Segmentación Disco  : Otsu R corr. -> Apertura ({TAM_APERTURA}px) -> limpiarBordes -> Cierre ({TAM_CIERRE}px) -> comp. principal -> Hough mitad {hough_disco['lado_guia']}")
     print(
         f"  * Detección Copa (V2) : Centro = centro de elipse_disco | {NUM_RADIOS_COPA} radios en mitad {copa_radial['lado_radios']} "

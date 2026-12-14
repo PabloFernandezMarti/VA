@@ -16,6 +16,7 @@ from auxiliares import (
     houghElipse,
     houghElipsePonderadaCentro,
     limpiarBordes,
+    localizarDiscoDogFov,
     preprocesarCanalCopa,
     redondearSeguro,
 )
@@ -66,9 +67,10 @@ def localizarYrecortarRoi(img_rgb, gt_disco, gt_copa, sigma_gauss=SIGMA_GAUSS, t
         r, sigma_fondo=sigma_fondo, umbral_fov=umbral_fov,
     )
 
-    # Localizar el disco como el punto de máximo brillo tras suavizado Gaussiano fuerte
-    suavizado = cv2.GaussianBlur(gr, (0, 0), sigmaX=sigma_gauss)
-    _, _, _, (cx, cy) = cv2.minMaxLoc(suavizado)
+    # Localizar el disco mediante DoG normalizado al FOV (rechaza mesetas amplias de iluminación)
+    (cx, cy), suavizado = localizarDiscoDogFov(
+        gr, mascara_fov, sigma_disco=sigma_gauss, sigma_fondo=sigma_fondo,
+    )
 
     # Calcular las coordenadas de la ROI manteniéndola dentro de los límites de la imagen
     alto, ancho = img_rgb.shape[:2]
@@ -224,7 +226,7 @@ def imprimirResumen(nombre_img, loc, otsu, hough, metricas_loc, metricas_otsu, m
     # 1. Operaciones aplicadas
     imprimirSeccion(f"1. OPERACIONES APLICADAS — Imagen: {nombre_img}")
     print(f"  * Preprocesado global : Espejo horizontal = {ESPEJO_HORIZONTAL} | Corrección fondo R = Gauss FOV (σ={SIGMA_FONDO}, umbral FOV={UMBRAL_FOV})")
-    print(f"  * Localización y ROI  : Máximo en (G+R)/2 suavizado (Gauss σ={SIGMA_GAUSS}) | Recorte ROI = {TAM_ROI}×{TAM_ROI} px")
+    print(f"  * Localización y ROI  : Máximo DoG en (G+R)/2 (σ={SIGMA_GAUSS}−{SIGMA_FONDO}, sin mesetas) | Recorte ROI = {TAM_ROI}×{TAM_ROI} px")
     print(f"  * Segmentación Disco  : Otsu en R corregido (FOV) -> Apertura ({TAM_APERTURA}px) -> limpiarBordes -> Cierre ({TAM_CIERRE}px) -> componentePrincipal")
     print(
         f"  * Preprocesado Copa   : Canal = {CANAL_COPA} | Cierre grises sin venas = {TAM_CIERRE_VASOS}px | "

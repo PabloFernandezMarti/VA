@@ -95,6 +95,47 @@ def corregirIluminacionGaussFov(canal_r, sigma_fondo=150, umbral_fov=10):
     return np.round(r_corregido).astype(np.uint8), np.round(fondo_vis).astype(np.uint8), mascara_fov
 
 
+def localizarDiscoDogFov(canal_gr, mascara_fov, sigma_disco=50, sigma_fondo=150,
+                         margen_fov=60, factor_escala=4):
+    """Localiza el disco mediante Diferencia de Gaussianas (DoG) normalizada al FOV para rechazar mesetas amplias."""
+    alto, ancho = canal_gr.shape[:2]
+    escala = max(1, int(factor_escala))
+    ancho_s = max(16, ancho // escala)
+    alto_s = max(16, alto // escala)
+
+    # Al ser un filtro paso banda de sigma grande (50 y 150 px), calcularlo a escala 1/4 es equivalente y mucho más rápido
+    gr_s = cv2.resize(canal_gr.astype(np.float32), (ancho_s, alto_s), interpolation=cv2.INTER_AREA)
+    fov_s = cv2.resize(mascara_fov.astype(np.uint8), (ancho_s, alto_s), interpolation=cv2.INTER_NEAREST) > 0
+    fov_f = fov_s.astype(np.float32)
+
+    s1 = float(sigma_disco) / escala
+    s2 = float(sigma_fondo) / escala
+    peso_1 = np.maximum(cv2.GaussianBlur(fov_f, (0, 0), sigmaX=s1), 1e-6)
+    peso_2 = np.maximum(cv2.GaussianBlur(fov_f, (0, 0), sigmaX=s2), 1e-6)
+
+    # Gauss(s1) retiene el disco compacto; Gauss(s2) captura mesetas amplias de iluminación -> su resta anula mesetas
+    g_disco = cv2.GaussianBlur(gr_s * fov_f, (0, 0), sigmaX=s1) / peso_1
+    g_meseta = cv2.GaussianBlur(gr_s * fov_f, (0, 0), sigmaX=s2) / peso_2
+    dog_s = g_disco - g_meseta
+
+    # Erosionar el FOV para ignorar posibles reflejos pegados al borde circular exterior
+    tam_margen = max(1, int(round(margen_fov / escala)))
+    kernel_margen = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * tam_margen + 1, 2 * tam_margen + 1))
+    fov_interior = cv2.erode(fov_s.astype(np.uint8), kernel_margen) > 0
+    mascara_busqueda = fov_interior if np.any(fov_interior) else fov_s
+
+    mapa_busqueda = np.where(mascara_busqueda, dog_s, -1e9).astype(np.float32)
+    _, _, _, (cx_s, cy_s) = cv2.minMaxLoc(mapa_busqueda)
+    cx = int(np.clip(round((cx_s + 0.5) * escala), 0, ancho - 1))
+    cy = int(np.clip(round((cy_s + 0.5) * escala), 0, alto - 1))
+
+    # Mapa positivo reescalado al tamaño original para visualizar claramente el pico del disco sin mesetas
+    mapa_vis_s = np.where(fov_s, np.maximum(dog_s, 0.0), 0.0).astype(np.float32)
+    mapa_vis = cv2.resize(mapa_vis_s, (ancho, alto), interpolation=cv2.INTER_LINEAR)
+    mapa_vis[~mascara_fov] = 0.0
+    return (cx, cy), mapa_vis
+
+
 # --- Umbralización Otsu y limpieza morfológica ---
 
 def calcularUmbralOtsu(imagen, mascara_valida):

@@ -1,0 +1,33 @@
+imagen: n0210
+split: dev
+metodo_tag: v2_copa_perfiles_radiales_rgb
+metodo: DoG FOV (localización) + Gauss FOV (R) + Otsu/Hough Disco + Copa por Perfiles Radiales RGB (V2)
+espejo_horizontal: False
+lado_radios: derecha
+num_radios_copa: 9
+angulo_max_radios: 80
+tam_cierre_1d_radio: 11
+fraccion_salto_rim: 0.3
+ratio_copa_mediana: 0.5443
+ratio_copa_media: 0.564
+sigma_gauss: 50
+sigma_fondo: 150
+umbral_otsu_r: 161.0
+centroide: (550, 934)
+error_centroide_px: 58.55
+cobertura_disco_roi: 1.0
+elipse_disco: (240.0, 310.0, 164.1, 155.0, -66.0, 44.0)
+elipse_copa: (240.0, 310.0, 89.3, 84.4, -66.0, 9.0)
+disco_dice: 0.9301
+disco_assd_px: 11.19
+disco_hd95_px: 23.02
+copa_dice: 0.8032
+copa_assd_px: 15.38
+copa_hd95_px: 33.02
+copa_bf_score: 0.2448
+cdr_pred: 0.5446
+cdr_gt: 0.42
+cdr_abs_error: 0.1246
+umbral_cdr_glaucoma: 0.5724
+diagnostico_pred: Ojo sano
+etiqueta_real: Ojo sano
