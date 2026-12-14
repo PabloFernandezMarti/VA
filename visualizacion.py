@@ -207,8 +207,8 @@ def crearFiguraCopaOtsu(loc, otsu, config):
     return finalizarFigura(figura, ejes)
 
 
-def crearFiguraBordesYHough(hough):
-    """Figura 4: contornos completos, guía (con o sin espejo), elipses de Hough y máscaras finales."""
+def crearFiguraBordesYHough(hough, otsu=None):
+    """Figura 4 (V1): máscara inicial Otsu, contorno, mitad limpia, efecto espejo, Hough y máscara final."""
     lado = hough["lado_guia"]
     condicion = ">=" if lado == "derecha" else "<="
 
@@ -216,38 +216,97 @@ def crearFiguraBordesYHough(hough):
     vis_bordes_disco = cv2.cvtColor(hough["bordes_r"] * 255, cv2.COLOR_GRAY2RGB)
     vis_mitad_disco = cv2.cvtColor(hough["bordes_r_mitad"] * 255, cv2.COLOR_GRAY2RGB)
     cv2.line(vis_mitad_disco, (hough["x_corte_r"], 0), (hough["x_corte_r"], vis_mitad_disco.shape[0] - 1), (255, 0, 0), 2)
-    vis_guia_disco = cv2.cvtColor(hough["bordes_r_guia"] * 255, cv2.COLOR_GRAY2RGB)
-    dibujarElipse(vis_guia_disco, hough["elipse_disco"], (255, 255, 0), grosor=3)
+    vis_espejo_disco = cv2.cvtColor(hough["bordes_r_guia"] * 255, cv2.COLOR_GRAY2RGB)
+    cv2.line(vis_espejo_disco, (hough["x_corte_r"], 0), (hough["x_corte_r"], vis_espejo_disco.shape[0] - 1), (255, 0, 0), 1)
+    vis_hough_disco = cv2.cvtColor(hough["bordes_r_guia"] * 255, cv2.COLOR_GRAY2RGB)
+    dibujarElipse(vis_hough_disco, hough["elipse_disco"], (255, 255, 0), grosor=3)
 
     # Preparar paneles visuales de la copa (contorno completo o mitad reflejada según configuración)
     vis_bordes_copa = cv2.cvtColor(hough["bordes_g"] * 255, cv2.COLOR_GRAY2RGB)
     vis_mitad_copa = cv2.cvtColor(hough["bordes_g_mitad"] * 255, cv2.COLOR_GRAY2RGB)
+    vis_espejo_copa = cv2.cvtColor(hough["bordes_g_guia"] * 255, cv2.COLOR_GRAY2RGB)
     if hough["espejo_copa"] and hough["x_corte_g"] is not None:
         cv2.line(vis_mitad_copa, (hough["x_corte_g"], 0), (hough["x_corte_g"], vis_mitad_copa.shape[0] - 1), (255, 0, 0), 2)
+        cv2.line(vis_espejo_copa, (hough["x_corte_g"], 0), (hough["x_corte_g"], vis_espejo_copa.shape[0] - 1), (255, 0, 0), 1)
         titulo_mitad_copa = f"Mitad {lado} Copa (x {condicion} {hough['x_corte_g']})"
-        titulo_guia_copa = "Guía simétrica + Hough Elipse (Copa)"
+        titulo_espejo_copa = "Efecto espejo Copa (guía)"
+        titulo_hough_copa = "Hough Elipse sobre guía (Copa)"
     else:
         titulo_mitad_copa = "Borde usado en Copa (sin espejo)"
-        titulo_guia_copa = "Contorno completo + Hough Elipse (Copa)"
+        titulo_espejo_copa = "Contorno guía Copa (sin espejo)"
+        titulo_hough_copa = "Contorno + Hough Elipse (Copa)"
 
-    vis_guia_copa = cv2.cvtColor(hough["bordes_g_guia"] * 255, cv2.COLOR_GRAY2RGB)
-    dibujarElipse(vis_guia_copa, hough["elipse_copa"], (0, 255, 255), grosor=3)
+    vis_hough_copa = cv2.cvtColor(hough["bordes_g_guia"] * 255, cv2.COLOR_GRAY2RGB)
+    dibujarElipse(vis_hough_copa, hough["elipse_copa"], (0, 255, 255), grosor=3)
 
-    figura, ejes = plt.subplots(2, 4, figsize=(20, 9), num="4. Bordes binarios y ajuste de elipses (Hough)")
+    if otsu is not None:
+        figura, ejes = plt.subplots(2, 6, figsize=(23, 8.2), num="4. Máscara inicial, efecto espejo y ajuste Hough")
+        paneles = [
+            (otsu["cierre_r"], "1. Máscara inicial Disco (Otsu)", "gray", (0, 1)),
+            (vis_bordes_disco, "2. Borde completo Disco", None, None),
+            (vis_mitad_disco, f"3. Mitad {lado} (x {condicion} {hough['x_corte_r']})", None, None),
+            (vis_espejo_disco, "4. Efecto espejo (guía simétrica)", None, None),
+            (vis_hough_disco, "5. Ajuste Hough (Disco)", None, None),
+            (hough["mascara_elip_r"], "6. Máscara final Hough (Disco)", "gray", (0, 1)),
+            (otsu["cierre_g"], "1. Máscara inicial Copa", "gray", (0, 1)),
+            (vis_bordes_copa, "2. Borde completo Copa", None, None),
+            (vis_mitad_copa, f"3. {titulo_mitad_copa}", None, None),
+            (vis_espejo_copa, f"4. {titulo_espejo_copa}", None, None),
+            (vis_hough_copa, f"5. {titulo_hough_copa}", None, None),
+            (hough["mascara_elip_g"], "6. Máscara final Hough (Copa)", "gray", (0, 1)),
+        ]
+    else:
+        figura, ejes = plt.subplots(2, 5, figsize=(21, 8.5), num="4. Bordes, efecto espejo y ajuste de elipses (Hough)")
+        paneles = [
+            (vis_bordes_disco, "Borde binario completo Disco", None, None),
+            (vis_mitad_disco, f"Mitad {lado} Disco (x {condicion} {hough['x_corte_r']})", None, None),
+            (vis_espejo_disco, "Efecto espejo Disco (guía simétrica)", None, None),
+            (vis_hough_disco, "Guía simétrica + Hough Elipse (Disco)", None, None),
+            (hough["mascara_elip_r"], "Máscara Elipse Hough (Disco)", "gray", (0, 1)),
+            (vis_bordes_copa, "Borde binario completo Copa", None, None),
+            (vis_mitad_copa, titulo_mitad_copa, None, None),
+            (vis_espejo_copa, titulo_espejo_copa, None, None),
+            (vis_hough_copa, titulo_hough_copa, None, None),
+            (hough["mascara_elip_g"], "Máscara Elipse Hough (Copa)", "gray", (0, 1)),
+        ]
+
+    for eje, (imagen, titulo, mapa_color, rango) in zip(ejes.ravel(), paneles):
+        opciones = {"vmin": rango[0], "vmax": rango[1]} if rango else {}
+        eje.imshow(imagen, cmap=mapa_color, **opciones)
+        eje.set_title(titulo, fontsize=9.5)
+
+    return finalizarFigura(figura, ejes)
+
+
+def crearFiguraHoughDiscoV2(otsu_disco, hough_disco):
+    """Figura 3 (V2): transición de máscara inicial del disco -> borde -> mitad limpia -> espejo -> Hough -> máscara final."""
+    lado = hough_disco["lado_guia"]
+    condicion = ">=" if lado == "derecha" else "<="
+    x_corte = hough_disco["x_corte_r"]
+
+    vis_bordes = cv2.cvtColor(hough_disco["bordes_r"] * 255, cv2.COLOR_GRAY2RGB)
+    vis_mitad = cv2.cvtColor(hough_disco["bordes_r_mitad"] * 255, cv2.COLOR_GRAY2RGB)
+    cv2.line(vis_mitad, (x_corte, 0), (x_corte, vis_mitad.shape[0] - 1), (255, 0, 0), 2)
+
+    vis_espejo = cv2.cvtColor(hough_disco["bordes_r_guia"] * 255, cv2.COLOR_GRAY2RGB)
+    cv2.line(vis_espejo, (x_corte, 0), (x_corte, vis_espejo.shape[0] - 1), (255, 0, 0), 1)
+
+    vis_hough = cv2.cvtColor(hough_disco["bordes_r_guia"] * 255, cv2.COLOR_GRAY2RGB)
+    dibujarElipse(vis_hough, hough_disco["elipse_disco"], (255, 255, 0), grosor=3)
+
+    figura, ejes = plt.subplots(2, 3, figsize=(16.5, 10), num="3. Disco: máscara inicial, efecto espejo y ajuste Hough")
     paneles = [
-        (vis_bordes_disco, "Borde binario completo Disco", None, None),
-        (vis_mitad_disco, f"Mitad {lado} Disco (x {condicion} {hough['x_corte_r']})", None, None),
-        (vis_guia_disco, "Guía simétrica + Hough Elipse (Disco)", None, None),
-        (hough["mascara_elip_r"], "Máscara Elipse Hough (Disco)", "gray", (0, 1)),
-        (vis_bordes_copa, "Borde binario completo Copa", None, None),
-        (vis_mitad_copa, titulo_mitad_copa, None, None),
-        (vis_guia_copa, titulo_guia_copa, None, None),
-        (hough["mascara_elip_g"], "Máscara Elipse Hough (Copa)", "gray", (0, 1)),
+        (otsu_disco["cierre_r"], "1. Máscara inicial del disco (Otsu + cierre)", "gray", (0, 1)),
+        (vis_bordes, "2. Contorno binario completo (1 px)", None, None),
+        (vis_mitad, f"3. Mitad limpia {lado} (x {condicion} {x_corte})", None, None),
+        (vis_espejo, "4. Efecto espejo (guía simétrica reflejada)", None, None),
+        (vis_hough, "5. Ajuste de elipse por Hough sobre guía", None, None),
+        (hough_disco["mascara_elip_r"], "6. Máscara final del disco (Elipse Hough)", "gray", (0, 1)),
     ]
     for eje, (imagen, titulo, mapa_color, rango) in zip(ejes.ravel(), paneles):
         opciones = {"vmin": rango[0], "vmax": rango[1]} if rango else {}
         eje.imshow(imagen, cmap=mapa_color, **opciones)
-        eje.set_title(titulo, fontsize=10)
+        eje.set_title(titulo, fontsize=10.5)
 
     return finalizarFigura(figura, ejes)
 
@@ -349,62 +408,6 @@ def imprimirTabla(cabeceras, filas, alineaciones=None):
     print(borde_fino)
 
 
-def imprimirGuiaMetricas(tolerancia_px=5.0):
-    """Imprime una guía breve de todas las métricas: qué miden, para qué se usan y qué datos usan."""
-    imprimirSeccion("GUÍA DE MÉTRICAS UTILIZADAS")
-    guia = [
-        ("Error centroide",
-         "Distancia (px) entre el centro detectado y el centro real del disco.",
-         "Comprobar si el Paso 1 apunta al disco o se desvía a un reflejo.",
-         "Centroide detectado (cx, cy) y centroide del disco GT."),
-        ("Cobertura ROI",
-         "Porcentaje del área del disco GT contenido dentro del recorte ROI.",
-         "Verificar que la ROI (600x600) no corta ningún trozo del disco.",
-         "Caja de la ROI y máscara binaria del disco GT."),
-        ("Dice",
-         "Solapamiento global entre máscara predicha y GT (de 0 a 1; 1 = perfecto).",
-         "Métrica principal de calidad de segmentación (estándar en REFUGE).",
-         "Píxeles de aciertos (TP), falsos positivos (FP) y falsos negativos (FN)."),
-        ("IoU (Jaccard)",
-         "Intersección dividida entre unión de ambas máscaras (de 0 a 1).",
-         "Medir solapamiento de área penalizando más los errores que Dice.",
-         "Píxeles TP, FP y FN de las máscaras predicha y GT."),
-        ("Precisión",
-         "Fracción de píxeles predichos que son realmente correctos (de 0 a 1).",
-         "Detectar sobresegmentación (si es baja, la máscara se pasa hacia fuera).",
-         "Píxeles TP y FP de las máscaras predicha y GT."),
-        ("Sensibilidad",
-         "Fracción de la estructura real (GT) cubierta por la predicción (0 a 1).",
-         "Detectar subsegmentación (si es baja, la máscara se queda corta).",
-         "Píxeles TP y FN de las máscaras predicha y GT."),
-        ("ASSD (px)",
-         "Distancia media (px) entre el contorno predicho y el contorno GT.",
-         "Medir el error geométrico típico del borde en píxeles.",
-         "Contornos de 1 px (predicho y GT) y transformada de distancia euclídea."),
-        ("HD95 / HD (px)",
-         "Error máximo del borde (HD) o percentil 95 ignorando picos extremos (HD95).",
-         "Detectar salientes o deformaciones locales graves en el contorno.",
-         "Distancias euclídeas entre todos los píxeles de los contornos predicho y GT."),
-        (f"BF@{tolerancia_px:.0f}px",
-         f"F1-score de los píxeles de borde a distancia <= {tolerancia_px:.0f} px del contorno GT.",
-         "Medir qué fracción del contorno queda prácticamente clavada al GT.",
-         "Contornos de 1 px (predicho y GT) y umbral de tolerancia en píxeles."),
-        ("CDR / Error / MAE",
-         "Cociente altura_copa / altura_disco, su diferencia con el GT y error absoluto.",
-         "Indicador clínico de glaucoma; el signo indica sesgo y |err|/MAE la magnitud.",
-         "Altura vertical (px) de las máscaras de copa y disco (predichas y GT)."),
-        ("ROC-AUC / Youden (J)",
-         "Capacidad del CDR para separar ojos sanos de glaucoma en todos los umbrales.",
-         "Elegir el corte óptimo en dev (J = Sensibilidad + Especificidad - 1) y evaluar discriminación.",
-         "CDR predicho y etiqueta real de diagnóstico (normal=0, glaucoma=1) en index.json."),
-    ]
-    for nombre, mide, uso, datos in guia:
-        print(f"  * {nombre}:")
-        print(f"      - Qué mide : {mide}")
-        print(f"      - Uso      : {uso}")
-        print(f"      - Datos    : {datos}")
-
-
 # --- Visualización específica de Variante 2 (Perfiles radiales RGB) ---
 
 def crearFiguraPerfilesRadialesCopa(loc, hough_disco, copa_radial, config):
@@ -415,7 +418,7 @@ def crearFiguraPerfilesRadialesCopa(loc, hough_disco, copa_radial, config):
     elipse_copa = copa_radial["elipse_copa"]
     ratio_med = copa_radial["ratio_mediana"]
 
-    figura, ejes = plt.subplots(2, 2, figsize=(16, 11), num="3. Detección de Copa por Perfiles Radiales RGB (V2)")
+    figura, ejes = plt.subplots(2, 2, figsize=(16, 11), num="4. Detección de Copa por Perfiles Radiales RGB (V2)")
 
     # Panel 1: ROI con los radios trazados en la mitad limpia, puntos detectados y elipses
     eje_img = ejes[0, 0]
@@ -509,7 +512,7 @@ def crearFiguraValidacionFronterasV2(loc, otsu_disco, hough_disco, copa_radial, 
         return None
 
     roi_rgb = loc["roi_rgb"]
-    figura, ejes = plt.subplots(1, 3, figsize=(19, 6), num="5. Validación de fronteras (V2 - Error en píxeles)")
+    figura, ejes = plt.subplots(1, 3, figsize=(19, 6), num="6. Validación de fronteras (V2 - Error en píxeles)")
     paneles = [
         (ejes[0], otsu_disco["cierre_r"], loc["roi_gt_disco"], metricas_otsu_disco["disco"], "Disco — Otsu (Cierre)"),
         (ejes[1], hough_disco["mascara_elip_r"], loc["roi_gt_disco"], metricas_final["disco"], "Disco — Hough Elipses"),
@@ -532,7 +535,7 @@ def crearFiguraValidacionFronterasV2(loc, otsu_disco, hough_disco, copa_radial, 
 
 
 def crearFigurasV2(img_rgb, loc, otsu_disco, hough_disco, copa_radial, metricas_otsu_disco=None, metricas_final=None, config=None):
-    """Construye las 5 figuras del flujo de la Variante 2 (Disco + Perfiles Radiales RGB de Copa)."""
+    """Construye las 6 figuras del flujo de la Variante 2 (incluyendo espejo + Hough del disco)."""
     config = config or {}
     hough_comb = {
         "elipse_disco": hough_disco["elipse_disco"],
@@ -543,9 +546,10 @@ def crearFigurasV2(img_rgb, loc, otsu_disco, hough_disco, copa_radial, metricas_
     return {
         "1_canales_iluminacion_y_roi.png": crearFiguraCanalesYRoi(img_rgb, loc, config),
         "2_segmentacion_disco_otsu.png": crearFiguraDiscoOtsu(loc, otsu_disco, config),
-        "3_perfiles_radiales_rgb_copa.png": crearFiguraPerfilesRadialesCopa(loc, hough_disco, copa_radial, config),
-        "4_resultado_vs_gt.png": crearFiguraHoughVsGt(loc, hough_comb),
-        "5_validacion_fronteras.png": crearFiguraValidacionFronterasV2(
+        "3_espejo_y_hough_disco.png": crearFiguraHoughDiscoV2(otsu_disco, hough_disco),
+        "4_perfiles_radiales_rgb_copa.png": crearFiguraPerfilesRadialesCopa(loc, hough_disco, copa_radial, config),
+        "5_resultado_vs_gt.png": crearFiguraHoughVsGt(loc, hough_comb),
+        "6_validacion_fronteras.png": crearFiguraValidacionFronterasV2(
             loc, otsu_disco, hough_disco, copa_radial, metricas_otsu_disco, metricas_final,
         ),
     }
@@ -589,6 +593,70 @@ def crearFiguraCurvaRoc(curvas_por_lote, titulo="Curva ROC — Detección de Gla
     return figura
 
 
+def crearFiguraMatrizConfusion(lotes_clasificacion, titulo="Matriz de Confusión — Detección de Glaucoma"):
+    """Genera una gráfica de matriz de confusión (VP, VN, FP, FN con conteos y %) para uno o varios lotes."""
+    n_lotes = len(lotes_clasificacion)
+    ancho = 6.2 * n_lotes + 0.8
+    figura, ejes = plt.subplots(1, n_lotes, figsize=(ancho, 5.6), num=titulo)
+    if n_lotes == 1:
+        ejes = [ejes]
+
+    for eje, item in zip(ejes, lotes_clasificacion):
+        c = item["clasificacion"]
+        roc = item.get("roc")
+        nombre = item["nombre"]
+
+        # Filas = clase real [Ojo sano, Glaucoma]; Columnas = predicción [Ojo sano, Glaucoma]
+        matriz_pct = np.array([
+            [c["pct_vn_clase"], c["pct_fp_clase"]],
+            [c["pct_fn_clase"], c["pct_vp_clase"]],
+        ], dtype=np.float64)
+        etiquetas_celda = [
+            [
+                ("VN", c["vn"], c["pct_vn_clase"], c["pct_vn_total"]),
+                ("FP", c["fp"], c["pct_fp_clase"], c["pct_fp_total"]),
+            ],
+            [
+                ("FN", c["fn"], c["pct_fn_clase"], c["pct_fn_total"]),
+                ("VP", c["vp"], c["pct_vp_clase"], c["pct_vp_total"]),
+            ],
+        ]
+
+        eje.imshow(matriz_pct, cmap="Blues", vmin=0.0, vmax=100.0)
+        for fila in range(2):
+            for col in range(2):
+                sigla, conteo, pct_clase, pct_total = etiquetas_celda[fila][col]
+                color_txt = "white" if matriz_pct[fila, col] >= 55.0 else "#1a1a1a"
+                texto = (
+                    f"{sigla}: {conteo}\n"
+                    f"({pct_clase:.1f}% clase)\n"
+                    f"[{pct_total:.1f}% total]"
+                )
+                eje.text(
+                    col, fila, texto, ha="center", va="center",
+                    color=color_txt, fontsize=10.5, fontweight="bold",
+                )
+
+        eje.set_xticks([0, 1])
+        eje.set_xticklabels(["Ojo sano", "Glaucoma"], fontsize=10.5)
+        eje.set_yticks([0, 1])
+        eje.set_yticklabels(["Ojo sano", "Glaucoma"], fontsize=10.5)
+        eje.set_xlabel("Predicción del sistema", fontsize=10.5, fontweight="bold")
+        eje.set_ylabel("Etiqueta real (GT)", fontsize=10.5, fontweight="bold")
+
+        auc_txt = f" | AUC={roc['auc']:.3f}" if (roc is not None and not np.isnan(roc["auc"])) else ""
+        eje.set_title(
+            f"{nombre} (CDR ≥ {c['umbral_cdr']:.3f})\n"
+            f"Exact.={100 * c['exactitud']:.1f}% | Sens.={100 * c['sensibilidad']:.1f}% | "
+            f"Esp.={100 * c['especificidad']:.1f}%{auc_txt}",
+            fontsize=10,
+        )
+
+    figura.suptitle(titulo, fontsize=12.5, fontweight="bold", y=1.01)
+    figura.tight_layout()
+    return figura
+
+
 # --- Orquestador de figuras ---
 
 def crearFiguras(img_rgb, loc, otsu, hough, metricas_otsu=None, metricas_hough=None, config=None):
@@ -598,7 +666,7 @@ def crearFiguras(img_rgb, loc, otsu, hough, metricas_otsu=None, metricas_hough=N
         "1_canales_iluminacion_y_roi.png": crearFiguraCanalesYRoi(img_rgb, loc, config),
         "2_segmentacion_disco_otsu.png": crearFiguraDiscoOtsu(loc, otsu, config),
         "3_preprocesado_y_segmentacion_copa.png": crearFiguraCopaOtsu(loc, otsu, config),
-        "4_bordes_y_hough.png": crearFiguraBordesYHough(hough),
+        "4_bordes_y_hough.png": crearFiguraBordesYHough(hough, otsu=otsu),
         "5_hough_vs_gt.png": crearFiguraHoughVsGt(loc, hough),
         "6_validacion_fronteras.png": crearFiguraValidacionFronteras(loc, otsu, hough, metricas_otsu, metricas_hough),
     }

@@ -20,7 +20,7 @@ from auxiliares import (
     redondearSeguro,
 )
 from metricas import clasificarGlaucomaCdr, evaluarLocalizacion, evaluarSegmentacion
-from visualizacion import crearFiguras, imprimirGuiaMetricas, imprimirSeccion, imprimirTabla
+from visualizacion import crearFiguras, imprimirSeccion, imprimirTabla
 
 
 # --- Configuración general ---
@@ -323,10 +323,7 @@ def imprimirResumen(nombre_img, loc, otsu, hough, metricas_loc, metricas_otsu, m
         alineaciones=["<", ">", ">", ">", ">", ">", ">"],
     )
 
-    # 5. Guía explicativa de las métricas
-    imprimirGuiaMetricas(tolerancia_px=tol)
-
-    # 6. Resultado diagnóstico final (Ojo sano / Glaucoma)
+    # 5. Resultado diagnóstico final (Ojo sano / Glaucoma)
     cdr_final = metricas_hough["cdr"]["cdr_pred"]
     _, diag_pred = clasificarGlaucomaCdr(cdr_final, UMBRAL_CDR_GLAUCOMA)
     etiquetas = cargarEtiquetasIndice(RUTA_INDEX)

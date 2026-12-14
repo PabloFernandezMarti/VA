@@ -18,12 +18,12 @@ from auxiliares import (
     redondearSeguro,
 )
 from metricas import clasificarGlaucomaCdr, evaluarLocalizacion, evaluarSegmentacion
-from visualizacion import crearFigurasV2, imprimirGuiaMetricas, imprimirSeccion, imprimirTabla
+from visualizacion import crearFigurasV2, imprimirSeccion, imprimirTabla
 
 
 # --- Configuración general (Variante 2: Copa por Perfiles Radiales RGB) ---
 
-RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0007.jpg"
+RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0021.jpg"
 CARPETA_MASCARAS = "./VA_P2_Public_Dataset/Masks"
 RUTA_INDEX = "./VA_P2_Public_Dataset/index.json"
 CARPETA_SALIDA = "ejecuciones"
@@ -290,10 +290,7 @@ def imprimirResumenV2(nombre_img, loc, otsu_disco, hough_disco, copa_radial,
         alineaciones=["<", ">", ">", ">", ">", ">", ">"],
     )
 
-    # 5. Guía explicativa
-    imprimirGuiaMetricas(tolerancia_px=tol)
-
-    # 6. Resultado diagnóstico final (Ojo sano / Glaucoma)
+    # 5. Resultado diagnóstico final (Ojo sano / Glaucoma)
     cdr_final = metricas_final["cdr"]["cdr_pred"]
     _, diag_pred = clasificarGlaucomaCdr(cdr_final, UMBRAL_CDR_GLAUCOMA)
     etiquetas = cargarEtiquetasIndice(RUTA_INDEX)

@@ -18,7 +18,7 @@ from metricas import (
 )
 from visualizacion import (
     crearFiguraCurvaRoc,
-    imprimirGuiaMetricas,
+    crearFiguraMatrizConfusion,
     imprimirSeccion,
     imprimirTabla,
 )
@@ -351,9 +351,6 @@ def imprimirTablaResumen(filas, nombre_conjunto, tolerancia_px, version="v1",
     if clasificacion is not None and roc is not None:
         imprimirTablaClasificacionYroc(filas, nombre_conjunto, clasificacion, roc, origen_umbral)
 
-    # 7. Guía de métricas
-    imprimirGuiaMetricas(tolerancia_px=tolerancia_px)
-
 
 def guardarCsv(filas, ruta_csv):
     """Guarda la lista de filas de métricas en un archivo CSV."""
@@ -471,7 +468,7 @@ def main():
         ruta_csv = os.path.join(v1.CARPETA_SALIDA, f"metricas_{nombre_lote}_{etiqueta}{sufijo_espejo}.csv")
         guardarCsv(res_lote["filas"], ruta_csv)
 
-    # Construir, guardar y mostrar la curva ROC (y ROC-AUC) del lote o lotes evaluados
+    # Construir, guardar y mostrar la curva ROC (con ROC-AUC) y la matriz de confusión
     curvas_roc = [
         {"nombre": f"{r['nombre']} (n={len(r['filas'])})", "roc": r["roc"], "clasificacion": r["clasificacion"]}
         for r in resultados_lotes
@@ -479,15 +476,23 @@ def main():
     ]
     if curvas_roc:
         etiqueta_split = "dev_y_test" if argumentos.split == "ambos" else argumentos.split
+        os.makedirs(v1.CARPETA_SALIDA, exist_ok=True)
+
         titulo_roc = f"Curva ROC ({argumentos.version.upper()}) — Lote: {argumentos.split}"
         fig_roc = crearFiguraCurvaRoc(curvas_roc, titulo=titulo_roc)
         ruta_roc = os.path.join(v1.CARPETA_SALIDA, f"roc_{etiqueta_split}_{etiqueta}{sufijo_espejo}.png")
-        os.makedirs(os.path.dirname(ruta_roc), exist_ok=True)
         fig_roc.savefig(ruta_roc, dpi=150, bbox_inches="tight")
         print(f"Curva ROC guardada en: {ruta_roc}")
 
+        titulo_cm = f"Matriz de Confusión ({argumentos.version.upper()}) — Lote: {argumentos.split}"
+        fig_cm = crearFiguraMatrizConfusion(curvas_roc, titulo=titulo_cm)
+        ruta_cm = os.path.join(v1.CARPETA_SALIDA, f"matriz_confusion_{etiqueta_split}_{etiqueta}{sufijo_espejo}.png")
+        fig_cm.savefig(ruta_cm, dpi=150, bbox_inches="tight")
+        print(f"Matriz de confusión guardada en: {ruta_cm}")
+
         if argumentos.no_mostrar:
             plt.close(fig_roc)
+            plt.close(fig_cm)
         else:
             plt.show()
 

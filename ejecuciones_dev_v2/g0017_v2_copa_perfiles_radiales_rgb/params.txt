@@ -1,0 +1,32 @@
+imagen: g0017
+metodo_tag: v2_copa_perfiles_radiales_rgb
+metodo: Gauss FOV (R) + Otsu/Hough Disco + Copa por Perfiles Radiales RGB en mitad limpia (V2)
+espejo_horizontal: False
+lado_radios: derecha
+num_radios_copa: 9
+angulo_max_radios: 80
+tam_cierre_1d_radio: 11
+fraccion_salto_rim: 0.3
+ratio_copa_mediana: 0.5696
+ratio_copa_media: 0.5865
+sigma_gauss: 50
+sigma_fondo: 150
+umbral_otsu_r: 155.0
+centroide: (234, 869)
+error_centroide_px: 25.35
+cobertura_disco_roi: 1.0
+elipse_disco: (230.0, 306.7, 126.7, 95.0, 88.5, 58.0)
+elipse_copa: (230.0, 306.7, 72.2, 54.1, 88.5, 9.0)
+disco_dice: 0.7361
+disco_assd_px: 33.23
+disco_hd95_px: 59.41
+copa_dice: 0.5575
+copa_assd_px: 37.39
+copa_hd95_px: 67.47
+copa_bf_score: 0.0
+cdr_pred: 0.5686
+cdr_gt: 0.7029
+cdr_abs_error: 0.1342
+umbral_cdr_glaucoma: 0.5681
+diagnostico_pred: Glaucoma
+etiqueta_real: Glaucoma
