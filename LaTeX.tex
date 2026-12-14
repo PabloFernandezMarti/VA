@@ -245,9 +245,38 @@
     \paragraph{Estrategia diferenciada para disco y copa.}
     El ajuste de elipses no se aplica exactamente igual en ambas estructuras debido a sus diferencias anatómicas:
     \begin{itemize}
-        \item \textbf{Disco (mitad limpia reflejada y prueba en espejo):} cabe la posibilidad de que el lado exterior del disco esté deformado por el haz principal de vasos, mientras que el lado orientado hacia el centro del ojo es mucho más regular. Por ello se corta el contorno por su centroide horizontal, se selecciona automáticamente la mitad que mira hacia el centro de la imagen y se refleja simétricamente para guiar la elipse. Además, se añadió una opción de espejo horizontal para validar que el sistema funciona de forma simétrica cuando el disco aparece en el lado opuesto de la imagen.
+        \item \textbf{Disco (mitad limpia reflejada y prueba en espejo):} cabe la posibilidad de que el lado exterior del disco esté deformado por el haz principal de vasos, mientras que el lado orientado hacia el centro del ojo es mucho más regular. Por ello se corta el contorno por su centroide horizontal, se selecciona automáticamente la mitad que mira hacia el centro de la imagen y se refleja simétricamente para guiar la elipse (Figura~\ref{fig:espejo_disco}). Además, se añadió una opción de espejo horizontal para validar que el sistema funciona de forma simétrica cuando el disco aparece en el lado opuesto de la imagen.
         \item \textbf{Copa (contorno completo y ponderación al centro del disco):} en la copa, reflejar solo una mitad consolidaba cualquier desplazamiento residual hacia el lado más claro. Por ello se utiliza el contorno completo sin espejo y se ponderan los votos de Hough según la cercanía del centro candidato al centro de la elipse del disco. Así se penalizan elipses pequeñas desplazadas hacia un extremo cuando un vaso deja una muesca lateral, obteniendo una copa más centrada y estable (Figura~\ref{fig:hough_v1}).
     \end{itemize}
+
+    \begin{figure}[H]
+        \centering
+        \begin{minipage}{0.23\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_disco_borde_completo.png}
+            \par\smallskip\small (a) Borde completo
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.23\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_disco_mitad_limpia.png}
+            \par\smallskip\small (b) Mitad limpia
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.23\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_disco_espejo.png}
+            \par\smallskip\small (c) Guía reflejada
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.23\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0021_disco_mascara_hough.png}
+            \par\smallskip\small (d) Máscara Hough
+        \end{minipage}
+        \caption{Proceso de construcción de la guía simétrica del disco en \texttt{g0021}: contorno binario de 1 píxel, selección de la mitad orientada al centro del ojo, reflejo simétrico y máscara final tras Hough.}
+        \label{fig:espejo_disco}
+    \end{figure}
 
     \begin{figure}[H]
         \centering
@@ -424,8 +453,66 @@
         \label{fig:cualitativo_dev}
     \end{figure}
 
-    \subsection{Evaluación final sobre el conjunto de prueba (\texttt{test})}
+    Para inspeccionar el ajuste a nivel de contorno, la Figura~\ref{fig:validacion_fronteras} muestra el mapa de error en píxeles de cada punto de la frontera predicha respecto al \textit{ground truth} en \texttt{g0021} con la Variante 2: el ajuste de Hough suaviza las irregularidades de Otsu en el disco (bajando el \textit{ASSD} de $9.5$ a $8.0$ px y el \textit{HD95} de $20.1$ a $14.2$ px) y la copa por perfiles radiales alcanza un error medio de apenas $2.5$ px (\textit{Dice} $= 0.964$).
 
-    \textit{[Pendiente de completar tras congelar las variantes definitivas y ejecutar una única evaluación final sobre las 10 imágenes reservadas de \texttt{test} mediante \texttt{evaluar.py --version v1|v2 --split test}.]}
+    \begin{figure}[H]
+        \centering
+        \includegraphics[width=\textwidth]{figuras_memoria/g0021_validacion_fronteras_v2.png}
+        \caption{Validación en frontera sobre \texttt{g0021} (Variante 2): contorno \textit{ground truth} en blanco y contorno predicho coloreado según su distancia en píxeles (verde $= 0$ px, rojo $\ge 40$ px).}
+        \label{fig:validacion_fronteras}
+    \end{figure}
+
+    \subsection{Clasificación diagnóstica y evaluación sobre el conjunto de prueba (\texttt{test})}
+
+    \paragraph{Calibración del umbral diagnóstico mediante el índice de Youden.}
+    Para traducir el CDR vertical continuo a una decisión binaria (\textit{Ojo sano} frente a \textit{Glaucoma}), en oftalmología suele citarse un valor orientativo de $\mathrm{CDR} \ge 0.60$. Sin embargo, aplicar un umbral fijo no resulta óptimo por dos motivos: la variabilidad anatómica real entre pacientes (en \texttt{dev} existen ojos sanos con CDR alto, como \texttt{n0230} con $0.644$, y casos de glaucoma por debajo de $0.60$) y el sesgo propio que introduce cada algoritmo de segmentación.
+
+    Para fijar el corte sin fuga de datos hacia el conjunto de prueba, el umbral $\tau$ se calibra exclusivamente sobre \texttt{dev} maximizando el índice de Youden sobre la curva ROC ($J(\tau) = \mathrm{Sensibilidad}(\tau) + \mathrm{Especificidad}(\tau) - 1$), que equilibra la detección de glaucomas y el descarte de ojos sanos. Para la Variante 2 este criterio selecciona el umbral $\tau = 0.5681$, que se congela y se aplica sin modificaciones sobre las 10 imágenes reservadas de \texttt{test}.
+
+    \paragraph{Resultados en \texttt{dev} y validación final en \texttt{test} (Variante 2).}
+    Al evaluar la Variante 2 sobre \texttt{test} (5 ojos normales y 5 casos con glaucoma), la localización de la ROI acierta en 9 de las 10 imágenes ($90\%$, mediana de error $53.1$ px), con un único fallo en \texttt{g0016} (\texttt{Disco Dice = 0.000}). En segmentación obtiene un Dice medio de $0.803$ en disco (\textbf{mediana $0.909$}, \textit{ASSD} mediana $14.0$ px) y de $0.713$ en copa (\textbf{mediana $0.796$}, \textit{ASSD} mediana $18.8$ px), con un \textit{MAE} de CDR de $0.1045$ (mediana $0.0932$). El hecho de que las medianas de disco y copa en \texttt{test} ($0.909$ y $0.796$) reproduzcan prácticamente las obtenidas en \texttt{dev} ($0.893$ y $0.792$) confirma que el método generaliza bien y no sufre sobreajuste.
+
+    En cuanto a la clasificación binaria con el umbral congelado $\tau = 0.5681$ (Tabla~\ref{tab:clasificacion_v2}), en \texttt{dev} se alcanza una exactitud del $77.5\%$ ($31/40$, con 15 verdaderos positivos, 16 verdaderos negativos, 4 falsos positivos y 5 falsos negativos; \textit{ROC-AUC} $= 0.833$), mientras que en \texttt{test} se obtiene un $70.0\%$ de exactitud ($7/10$, 4 verdaderos positivos, 3 verdaderos negativos, 2 falsos positivos y 1 falso negativo; \textit{ROC-AUC} $= 0.680$), correspondiendo el único falso negativo precisamente al fallo de localización de \texttt{g0016}.
+
+    \begin{table}[H]
+        \centering
+        \small
+        \setlength{\tabcolsep}{5pt}
+        \caption{Resultados de clasificación diagnóstica de la Variante 2 (\texttt{main\_v2.py}) con el umbral $\tau = 0.5681$ calibrado en \texttt{dev} y aplicado sobre \texttt{test}.}
+        \label{tab:clasificacion_v2}
+        \resizebox{\textwidth}{!}{%
+        \begin{tabular}{|l|c|c|c|c|c|}
+            \hline
+            \textbf{Conjunto} & \textbf{VP / FN / VN / FP} & \textbf{Exactitud} & \textbf{Sensibilidad} & \textbf{Especificidad} & \textbf{ROC-AUC} \\
+            \hline
+            Desarrollo (\texttt{dev}, 40 imgs) & 15 / 5 / 16 / 4 & 77.5\% (31/40) & 75.0\% (15/20) & 80.0\% (16/20) & 0.833 \\
+            Prueba (\texttt{test}, 10 imgs) & 4 / 1 / 3 / 2 & 70.0\% (7/10) & 80.0\% (4/5) & 60.0\% (3/5) & 0.680 \\
+            \hline
+        \end{tabular}%
+        }
+    \end{table}
+
+    Las Figuras~\ref{fig:roc_v2} y~\ref{fig:confusion_v2} muestran las curvas ROC (con el punto de operación $\tau = 0.568$ marcado en ambos conjuntos) y las matrices de confusión detalladas. Por último, la Figura~\ref{fig:fallo_g0016} ilustra la causa exacta del único fallo de localización en \texttt{test} (\texttt{g0016}): una mancha difusa muy brillante en la parte inferior de la retina supera al disco en el mapa $(G + R) / 2$, aunque se observa que la corrección de iluminación Gauss FOV sobre el canal \textit{R} sí logra eliminar por completo ese reflejo.
+
+    \begin{figure}[H]
+        \centering
+        \includegraphics[width=0.72\textwidth]{figuras_memoria/roc_v2_dev_y_test.png}
+        \caption{Curvas ROC de la Variante 2 sobre \texttt{dev} ($n = 40$, \textit{AUC} $= 0.833$) y \texttt{test} ($n = 10$, \textit{AUC} $= 0.680$), indicando el punto de corte calibrado en \texttt{dev} ($\mathrm{CDR} \ge 0.568$).}
+        \label{fig:roc_v2}
+    \end{figure}
+
+    \begin{figure}[H]
+        \centering
+        \includegraphics[width=0.92\textwidth]{figuras_memoria/matriz_confusion_v2_dev_y_test.png}
+        \caption{Matrices de confusión de la Variante 2 sobre \texttt{dev} (izquierda) y \texttt{test} (derecha) aplicando el umbral $\tau = 0.568$.}
+        \label{fig:confusion_v2}
+    \end{figure}
+
+    \begin{figure}[H]
+        \centering
+        \includegraphics[width=\textwidth]{figuras_memoria/g0016_fallo_localizacion_roi.png}
+        \caption{Análisis del único fallo de localización de ROI en \texttt{test} (\texttt{g0016}): el reflejo difuso inferior domina el mapa $(G + R) / 2$ y desvía el recorte fuera del disco óptico.}
+        \label{fig:fallo_g0016}
+    \end{figure}
 
 \end{document}
