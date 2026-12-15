@@ -37,6 +37,7 @@ UMBRAL_FOV = 10
 TAM_ROI = 600
 TAM_APERTURA = 15
 TAM_CIERRE = 50
+PERCENTIL_TECHO_DISCO = 90    # Techo en percentil superior antes de Otsu para nivelar copas muy brillantes
 TOLERANCIA_FRONTERA_PX = 5.0
 
 # Parametros especificos de la deteccion de copa por perfiles radiales
@@ -86,13 +87,13 @@ def localizarYrecortarRoi(imgRgb, gtDisco, gtCopa, sigmaGauss=SIGMA_GAUSS, tamRo
 
 
 '''Segmenta el disco en el canal R corregido y ajusta su elipse con Hough en la mitad limpia.'''
-def segmentarYajustarDisco(roiR, tamApertura=TAM_APERTURA, tamCierre=TAM_CIERRE, centroRoi=None, roiFov=None, usarMitadDerecha=True):
+def segmentarYajustarDisco(roiR, tamApertura=TAM_APERTURA, tamCierre=TAM_CIERRE, centroRoi=None, roiFov=None, usarMitadDerecha=True, percentilTechoDisco=PERCENTIL_TECHO_DISCO):
     kernelApertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tamApertura, tamApertura))
     kernelCierre = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tamCierre, tamCierre))
     mascaraValidaR = roiFov if roiFov is not None else (roiR > UMBRAL_FOV)
 
-    # Umbralizacion Otsu y limpieza morfologica en cascada
-    umbralR = calcularUmbralOtsu(roiR, mascaraValidaR)
+    # Umbralizacion Otsu (con techo superior P90) y limpieza morfologica en cascada
+    umbralR = calcularUmbralOtsu(roiR, mascaraValidaR, percentilTecho=percentilTechoDisco)
     mascaraR = ((roiR > umbralR) & mascaraValidaR).astype(np.uint8)
     aperturaRSinLimpiar = cv2.morphologyEx(mascaraR, cv2.MORPH_OPEN, kernelApertura)
     aperturaR = limpiarBordes(aperturaRSinLimpiar, centroRoi=centroRoi)
@@ -144,7 +145,7 @@ def imprimirResumenV2(nombreImg, loc, otsuDisco, houghDisco, copaRadial, metrica
     imprimirSeccion(f"1. OPERACIONES APLICADAS (VARIANTE 2 - PERFILES RGB) - Imagen: {nombreImg}")
     print(f"  * Preprocesado global : Espejo horizontal = {ESPEJO_HORIZONTAL} | Correccion fondo R = Gauss FOV (sigma={SIGMA_FONDO}, umbral FOV={UMBRAL_FOV})")
     print(f"  * Localizacion y ROI  : Maximo DoG en (G+R)/2 (sigma={SIGMA_GAUSS}-{SIGMA_FONDO}) | Recorte ROI = {TAM_ROI}x{TAM_ROI} px")
-    print(f"  * Segmentacion Disco  : Otsu R corr. -> Apertura ({TAM_APERTURA}px) -> limpiarBordes -> Cierre ({TAM_CIERRE}px) -> comp. principal -> Hough mitad {houghDisco['lado_guia']}")
+    print(f"  * Segmentacion Disco  : Otsu R corr. (techo P{PERCENTIL_TECHO_DISCO}) -> Apertura ({TAM_APERTURA}px) -> limpiarBordes -> Cierre ({TAM_CIERRE}px) -> comp. principal -> Hough mitad {houghDisco['lado_guia']}")
     print(
         f"  * Deteccion Copa (V2) : Centro = centro de elipseDisco | {NUM_RADIOS_COPA} radios en mitad {copaRadial['lado_radios']} "
         f"(+-{ANGULO_MAX_RADIOS} grados) | Cierre 1D venas = {TAM_CIERRE_1D_RADIO} | Salto desde rim = {FRACCION_SALTO_RIM:.2f}"
@@ -290,7 +291,12 @@ def main():
 
     # Paso 2: segmentacion y ajuste Hough del disco
     usarMitadDerecha = loc["centro"][0] < (imgRgb.shape[1] // 2)
-    otsuDisco, houghDisco = segmentarYajustarDisco(loc["roi_r"], TAM_APERTURA, TAM_CIERRE, centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"], usarMitadDerecha=usarMitadDerecha)
+    otsuDisco, houghDisco = segmentarYajustarDisco(
+        loc["roi_r"], TAM_APERTURA, TAM_CIERRE,
+        centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"],
+        usarMitadDerecha=usarMitadDerecha,
+        percentilTechoDisco=PERCENTIL_TECHO_DISCO,
+    )
 
     # Paso 3: deteccion de la copa por perfiles radiales RGB en la mitad limpia
     copaRadial = detectarCopaV2(
@@ -330,6 +336,7 @@ def main():
         "ratio_copa_media": redondearSeguro(copaRadial["ratio_media"], 4),
         "sigma_gauss": SIGMA_GAUSS,
         "sigma_fondo": SIGMA_FONDO,
+        "percentil_techo_disco": PERCENTIL_TECHO_DISCO,
         "umbral_otsu_r": otsuDisco["umbral_r"],
         "centroide": loc["centro"],
         "error_centroide_px": redondearSeguro(metricasLoc["error_centroide_px"], 2),

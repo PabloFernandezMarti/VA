@@ -1,0 +1,30 @@
+imagen: n0345
+metodo_tag: v2_copa_perfiles_radiales_rgb
+metodo: Gauss FOV (R) + Otsu Disco (techo P90) / Hough + Copa por Perfiles Radiales RGB en mitad limpia (V2)
+espejo_horizontal: False
+lado_radios: derecha
+num_radios_copa: 9
+angulo_max_radios: 80
+tam_cierre_1d_radio: 11
+fraccion_salto_rim: 0.3
+ratio_copa_mediana: 0.557
+ratio_copa_media: 0.512
+sigma_gauss: 50
+sigma_fondo: 150
+percentil_techo_disco: 90
+umbral_otsu_r: 159.0
+centroide: (454, 898)
+error_centroide_px: 36.31
+cobertura_disco_roi: 1.0
+elipse_disco: (260.0, 303.3, 143.5, 125.0, 87.3, 59.0)
+elipse_copa: (260.0, 303.3, 79.9, 69.6, 87.3, 9.0)
+disco_dice: 0.9448
+disco_assd_px: 7.14
+disco_hd95_px: 17.2
+copa_dice: 0.8343
+copa_assd_px: 11.29
+copa_hd95_px: 29.07
+copa_bf_score: 0.3282
+cdr_pred: 0.561
+cdr_gt: 0.4518
+cdr_abs_error: 0.1091

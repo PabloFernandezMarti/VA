@@ -136,8 +136,12 @@ def localizarDiscoDogFov(canalGr, mascaraFov, sigmaDisco=50, sigmaFondo=150,
 
 
 '''Calcula el umbral automatico de Otsu usando unicamente los pixeles marcados en la mascara.'''
-def calcularUmbralOtsu(imagen, mascaraValida):
+def calcularUmbralOtsu(imagen, mascaraValida, percentilTecho=None):
     pixeles = imagen[mascaraValida]
+    # Si se indica un percentil techo (ej. 90), saturamos los picos mas brillantes antes de Otsu
+    if percentilTecho is not None and pixeles.size > 0:
+        techo = np.percentile(pixeles, percentilTecho)
+        pixeles = np.minimum(pixeles, techo).astype(imagen.dtype)
     datos = pixeles.reshape(-1, 1) if pixeles.size > 0 else imagen
     umbral, _ = cv2.threshold(datos, 0, 1, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     return float(umbral)
