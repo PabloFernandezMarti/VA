@@ -158,11 +158,7 @@ def crearFiguraCopaOtsu(loc, otsu, config):
         if tamVasos and tamVasos > 0
         else "Sin cierre en grises (desactivado)"
     )
-    tituloPrep = (
-        "Sin venas y sin rampa (entrada Otsu)"
-        if config["quitar_rampa_copa"]
-        else "Sin restar rampa (entrada Otsu)"
-    )
+    tituloPrep = "Sin venas y sin rampa (entrada Otsu)"
 
     figura, ejes = plt.subplots(2, 4, figsize=(20, 9), num="3. Preprocesado anti-sesgo y segmentacion de la Copa")
 
@@ -190,20 +186,11 @@ def crearFiguraCopaOtsu(loc, otsu, config):
     ejes[1, 1].set_title(f"Apertura ({config['tam_apertura']}px) + limpiarBordes", fontsize=10)
 
     ejes[1, 2].imshow(otsu["cierre_g"], cmap="gray", vmin=0, vmax=1)
-    if config.get("usar_convex_hull_copa", False):
-        tituloFinalCopa = "Envolvente convexa (Convex Hull)"
-    else:
-        tituloFinalCopa = f"Cierre ({config['tam_cierre']}px) + comp. principal"
-    ejes[1, 2].set_title(tituloFinalCopa, fontsize=10)
+    ejes[1, 2].set_title("Envolvente convexa (Convex Hull)", fontsize=10)
 
     ejes[1, 3].imshow(comparacionOtsu)
     ejes[1, 3].set_title("Comparacion Otsu (Disco + Copa) vs GT", fontsize=10)
-    etiquetaCopaLeyenda = (
-        f"Pred. Copa (Convex Hull {canal})"
-        if config.get("usar_convex_hull_copa", False)
-        else f"Pred. Copa (Otsu {canal})"
-    )
-    anadirLeyenda(ejes[1, 3], "Pred. Disco (Otsu R)", etiquetaCopaLeyenda)
+    anadirLeyenda(ejes[1, 3], "Pred. Disco (Otsu R)", f"Pred. Copa (Convex Hull {canal})")
 
     return finalizarFigura(figura, ejes)
 
@@ -222,20 +209,13 @@ def crearFiguraBordesYHough(hough, otsu=None):
     visHoughDisco = cv2.cvtColor(hough["bordes_r_guia"] * 255, cv2.COLOR_GRAY2RGB)
     dibujarElipse(visHoughDisco, hough["elipse_disco"], (255, 255, 0), grosor=3)
 
-    # Paneles de la copa (contorno completo o reflejado segun la configuracion)
+    # Paneles de la copa (contorno completo sin espejo)
     visBordesCopa = cv2.cvtColor(hough["bordes_g"] * 255, cv2.COLOR_GRAY2RGB)
     visMitadCopa = cv2.cvtColor(hough["bordes_g_mitad"] * 255, cv2.COLOR_GRAY2RGB)
     visEspejoCopa = cv2.cvtColor(hough["bordes_g_guia"] * 255, cv2.COLOR_GRAY2RGB)
-    if hough["espejo_copa"] and hough["x_corte_g"] is not None:
-        cv2.line(visMitadCopa, (hough["x_corte_g"], 0), (hough["x_corte_g"], visMitadCopa.shape[0] - 1), (255, 0, 0), 2)
-        cv2.line(visEspejoCopa, (hough["x_corte_g"], 0), (hough["x_corte_g"], visEspejoCopa.shape[0] - 1), (255, 0, 0), 1)
-        tituloMitadCopa = f"Mitad {lado} Copa (x {condicion} {hough['x_corte_g']})"
-        tituloEspejoCopa = "Efecto espejo Copa (guia)"
-        tituloHoughCopa = "Hough Elipse sobre guia (Copa)"
-    else:
-        tituloMitadCopa = "Borde usado en Copa (sin espejo)"
-        tituloEspejoCopa = "Contorno guia Copa (sin espejo)"
-        tituloHoughCopa = "Contorno + Hough Elipse (Copa)"
+    tituloMitadCopa = "Borde usado en Copa (sin espejo)"
+    tituloEspejoCopa = "Contorno guia Copa (sin espejo)"
+    tituloHoughCopa = "Contorno + Hough Elipse (Copa)"
 
     visHoughCopa = cv2.cvtColor(hough["bordes_g_guia"] * 255, cv2.COLOR_GRAY2RGB)
     dibujarElipse(visHoughCopa, hough["elipse_copa"], (0, 255, 255), grosor=3)

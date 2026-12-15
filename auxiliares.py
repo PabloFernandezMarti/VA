@@ -260,8 +260,7 @@ def quitarRampaEnMascara(canalGris, mascaraDisco):
 
 
 '''Ejecuta el preprocesado de la copa: seleccion de canal, borrado de vasos y eliminacion de rampa.'''
-def preprocesarCanalCopa(roiG, roiB, mascaraDisco, canalCopa="GB",
-                         tamCierreVasos=25, quitarRampa=True):
+def preprocesarCanalCopa(roiG, roiB, mascaraDisco, canalCopa="GB", tamCierreVasos=25):
     canalBase = seleccionarCanalCopa(roiG, roiB, canalCopa=canalCopa)
     canalBaseDisco = canalBase * mascaraDisco
 
@@ -269,7 +268,6 @@ def preprocesarCanalCopa(roiG, roiB, mascaraDisco, canalCopa="GB",
     sinVasosDisco = sinVasos * mascaraDisco
 
     sinRampa, planoEnDisco, coefsRampa = quitarRampaEnMascara(sinVasos, mascaraDisco)
-    copaPreparada = sinRampa if quitarRampa else sinVasosDisco
 
     return {
         "canal_base": canalBase,
@@ -278,7 +276,7 @@ def preprocesarCanalCopa(roiG, roiB, mascaraDisco, canalCopa="GB",
         "sin_vasos_disco": sinVasosDisco,
         "plano_en_disco": planoEnDisco,
         "coefs_rampa": coefsRampa,
-        "copa_preparada": copaPreparada,
+        "copa_preparada": sinRampa,
     }
 
 

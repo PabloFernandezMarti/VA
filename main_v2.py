@@ -47,21 +47,16 @@ FRACCION_SALTO_RIM = 0.30
 
 
 '''Corrige la iluminacion en el canal R, localiza el disco por DoG y recorta la ROI cuadrada.'''
-def localizarYrecortarRoi(imgRgb, gtDisco, gtCopa, sigmaGauss=SIGMA_GAUSS, tamRoi=TAM_ROI,
-                         sigmaFondo=SIGMA_FONDO, umbralFov=UMBRAL_FOV):
+def localizarYrecortarRoi(imgRgb, gtDisco, gtCopa, sigmaGauss=SIGMA_GAUSS, tamRoi=TAM_ROI, sigmaFondo=SIGMA_FONDO, umbralFov=UMBRAL_FOV):
     canalR, canalG, canalB = cv2.split(imgRgb)
     canalGb = (canalG.astype(np.float32) + canalB.astype(np.float32)) / 2.0
     canalGr = (canalG.astype(np.float32) + canalR.astype(np.float32)) / 2.0
 
     # Corregimos el fondo de iluminacion en el canal R completo
-    rCorr, fondoR, mascaraFov = corregirIluminacionGaussFov(
-        canalR, sigmaFondo=sigmaFondo, umbralFov=umbralFov,
-    )
+    rCorr, fondoR, mascaraFov = corregirIluminacionGaussFov(canalR, sigmaFondo=sigmaFondo, umbralFov=umbralFov)
 
     # Localizamos el disco con Diferencia de Gaussianas para evitar mesetas de luz
-    (cx, cy), suavizado = localizarDiscoDogFov(
-        canalGr, mascaraFov, sigmaDisco=sigmaGauss, sigmaFondo=sigmaFondo,
-    )
+    (cx, cy), suavizado = localizarDiscoDogFov(canalGr, mascaraFov, sigmaDisco=sigmaGauss, sigmaFondo=sigmaFondo)
 
     alto, ancho = imgRgb.shape[:2]
     mitad = tamRoi // 2
@@ -86,13 +81,12 @@ def localizarYrecortarRoi(imgRgb, gtDisco, gtCopa, sigmaGauss=SIGMA_GAUSS, tamRo
         "roi_b": canalB[y1:y2, x1:x2],
         "roi_gt_disco": gtDisco[y1:y2, x1:x2],
         "roi_gt_copa": gtCopa[y1:y2, x1:x2],
-        "centro_roi": (cx - x1, cy - y1),
+        "centro_roi": (cx - x1, cy - y1)
     }
 
 
 '''Segmenta el disco en el canal R corregido y ajusta su elipse con Hough en la mitad limpia.'''
-def segmentarYajustarDisco(roiR, tamApertura=TAM_APERTURA, tamCierre=TAM_CIERRE,
-                           centroRoi=None, roiFov=None, usarMitadDerecha=True):
+def segmentarYajustarDisco(roiR, tamApertura=TAM_APERTURA, tamCierre=TAM_CIERRE, centroRoi=None, roiFov=None, usarMitadDerecha=True):
     kernelApertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tamApertura, tamApertura))
     kernelCierre = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tamCierre, tamCierre))
     mascaraValidaR = roiFov if roiFov is not None else (roiR > UMBRAL_FOV)
@@ -134,24 +128,16 @@ def segmentarYajustarDisco(roiR, tamApertura=TAM_APERTURA, tamCierre=TAM_CIERRE,
 
 
 '''Detecta la copa centrandola en el disco y leyendo perfiles RGB desde el rim hacia el centro.'''
-def detectarCopaV2(roiRgb, houghDisco, usarMitadDerecha=True,
-                   numRadios=NUM_RADIOS_COPA, anguloMax=ANGULO_MAX_RADIOS,
-                   tamCierre1d=TAM_CIERRE_1D_RADIO, fraccionSalto=FRACCION_SALTO_RIM):
+def detectarCopaV2(roiRgb, houghDisco, usarMitadDerecha=True, numRadios=NUM_RADIOS_COPA, anguloMax=ANGULO_MAX_RADIOS, tamCierre1d=TAM_CIERRE_1D_RADIO, fraccionSalto=FRACCION_SALTO_RIM):
     return detectarCopaPerfilesRadiales(
-        roiRgb,
-        houghDisco["mascara_elip_r"],
-        houghDisco["elipse_disco"],
-        usarMitadDerecha=usarMitadDerecha,
-        numRadios=numRadios,
-        anguloMax=anguloMax,
-        tamCierre1d=tamCierre1d,
-        fraccionSalto=fraccionSalto,
+        roiRgb, houghDisco["mascara_elip_r"], houghDisco["elipse_disco"],
+        usarMitadDerecha=usarMitadDerecha, numRadios=numRadios, anguloMax=anguloMax,
+        tamCierre1d=tamCierre1d, fraccionSalto=fraccionSalto
     )
 
 
 '''Imprime por consola el resumen de operaciones, radios, metricas y diagnostico de V2.'''
-def imprimirResumenV2(nombreImg, loc, otsuDisco, houghDisco, copaRadial,
-                      metricasLoc, metricasOtsuDisco, metricasFinal):
+def imprimirResumenV2(nombreImg, loc, otsuDisco, houghDisco, copaRadial, metricasLoc, metricasOtsuDisco, metricasFinal):
     cx, cy = loc["centro"]
     x1, y1, x2, y2 = loc["caja_roi"]
 
@@ -297,46 +283,29 @@ def imprimirResumenV2(nombreImg, loc, otsuDisco, houghDisco, copaRadial,
 
 '''Ejecuta el flujo completo de la Variante 2 sobre RUTA_IMAGEN y guarda las figuras.'''
 def main():
-    nombreImg, imgRgb, gtDisco, gtCopa = cargarImagenYgt(
-        RUTA_IMAGEN, carpetaMascaras=CARPETA_MASCARAS, espejo=ESPEJO_HORIZONTAL,
-    )
+    nombreImg, imgRgb, gtDisco, gtCopa = cargarImagenYgt(RUTA_IMAGEN, carpetaMascaras=CARPETA_MASCARAS, espejo=ESPEJO_HORIZONTAL)
 
     # Paso 1: correccion de iluminacion, localizacion DoG y recorte de ROI
     loc = localizarYrecortarRoi(imgRgb, gtDisco, gtCopa, SIGMA_GAUSS, TAM_ROI, SIGMA_FONDO, UMBRAL_FOV)
 
     # Paso 2: segmentacion y ajuste Hough del disco
     usarMitadDerecha = loc["centro"][0] < (imgRgb.shape[1] // 2)
-    otsuDisco, houghDisco = segmentarYajustarDisco(
-        loc["roi_r"], TAM_APERTURA, TAM_CIERRE,
-        centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"],
-        usarMitadDerecha=usarMitadDerecha,
-    )
+    otsuDisco, houghDisco = segmentarYajustarDisco(loc["roi_r"], TAM_APERTURA, TAM_CIERRE, centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"], usarMitadDerecha=usarMitadDerecha)
 
     # Paso 3: deteccion de la copa por perfiles radiales RGB en la mitad limpia
     copaRadial = detectarCopaV2(
-        loc["roi_rgb"], houghDisco,
-        usarMitadDerecha=usarMitadDerecha,
-        numRadios=NUM_RADIOS_COPA,
-        anguloMax=ANGULO_MAX_RADIOS,
-        tamCierre1d=TAM_CIERRE_1D_RADIO,
-        fraccionSalto=FRACCION_SALTO_RIM,
+        loc["roi_rgb"], houghDisco, usarMitadDerecha=usarMitadDerecha,
+        numRadios=NUM_RADIOS_COPA, anguloMax=ANGULO_MAX_RADIOS,
+        tamCierre1d=TAM_CIERRE_1D_RADIO, fraccionSalto=FRACCION_SALTO_RIM
     )
 
     # Paso 4: evaluacion cuantitativa
     metricasLoc = evaluarLocalizacion(loc["centro"], loc["caja_roi"], gtDisco)
-    metricasOtsuDisco = evaluarSegmentacion(
-        otsuDisco["cierre_r"], copaRadial["mascara_copa"], gtDisco, gtCopa,
-        cajaRoi=loc["caja_roi"], toleranciaPx=TOLERANCIA_FRONTERA_PX,
-    )
-    metricasFinal = evaluarSegmentacion(
-        houghDisco["mascara_elip_r"], copaRadial["mascara_copa"], gtDisco, gtCopa,
-        cajaRoi=loc["caja_roi"], toleranciaPx=TOLERANCIA_FRONTERA_PX,
-    )
+    metricasOtsuDisco = evaluarSegmentacion(otsuDisco["cierre_r"], copaRadial["mascara_copa"], gtDisco, gtCopa, cajaRoi=loc["caja_roi"], toleranciaPx=TOLERANCIA_FRONTERA_PX)
+    metricasFinal = evaluarSegmentacion(houghDisco["mascara_elip_r"], copaRadial["mascara_copa"], gtDisco, gtCopa, cajaRoi=loc["caja_roi"], toleranciaPx=TOLERANCIA_FRONTERA_PX)
 
-    imprimirResumenV2(
-        nombreImg, loc, otsuDisco, houghDisco, copaRadial,
-        metricasLoc, metricasOtsuDisco, metricasFinal,
-    )
+    imprimirResumenV2(nombreImg, loc, otsuDisco, houghDisco, copaRadial, metricasLoc, metricasOtsuDisco, metricasFinal)
+
     configVis = {
         "sigma_gauss": SIGMA_GAUSS,
         "sigma_fondo": SIGMA_FONDO,
@@ -345,11 +314,7 @@ def main():
         "tam_cierre": TAM_CIERRE,
         "tam_cierre_1d": TAM_CIERRE_1D_RADIO,
     }
-    figuras = crearFigurasV2(
-        imgRgb, loc, otsuDisco, houghDisco, copaRadial,
-        metricasOtsuDisco=metricasOtsuDisco, metricasFinal=metricasFinal,
-        config=configVis,
-    )
+    figuras = crearFigurasV2(imgRgb, loc, otsuDisco, houghDisco, copaRadial, metricasOtsuDisco=metricasOtsuDisco, metricasFinal=metricasFinal, config=configVis)
 
     guardarEjecucion(figuras, parametros={
         "imagen": nombreImg,

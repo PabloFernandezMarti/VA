@@ -44,16 +44,11 @@ def evaluarImagen(idImagen, version="v1", espejo=False, toleranciaPx=v1.TOLERANC
             loc["roi_r"], loc["roi_g"], loc["roi_b"], v1.TAM_APERTURA, v1.TAM_CIERRE,
             centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"],
             canalCopa=v1.CANAL_COPA, tamCierreVasos=v1.TAM_CIERRE_VASOS,
-            quitarRampaCopa=v1.QUITAR_RAMPA_COPA,
-            usarConvexHullCopa=v1.USAR_CONVEX_HULL_COPA,
-            convexHullSobreApertura=v1.CONVEX_HULL_SOBRE_APERTURA,
         )
         usarMitadDerecha = loc["centro"][0] < (imgRgb.shape[1] // 2)
         hough = v1.ajustarHough(
             otsu["cierre_r"], otsu["cierre_g"],
             usarMitadDerecha=usarMitadDerecha,
-            espejoCopa=v1.ESPEJO_COPA,
-            usarHoughCentroCopa=v1.USAR_HOUGH_CENTRO_COPA,
             sigmaCentroCopa=v1.SIGMA_CENTRO_COPA,
         )
         metricasLoc = evaluarLocalizacion(loc["centro"], loc["caja_roi"], gtDisco)
@@ -255,8 +250,8 @@ def imprimirTablaResumen(filas, nombreConjunto, toleranciaPx, version="v1",
     print(f"  * Disco : Gauss FOV (sigma={v1.SIGMA_FONDO}) + Otsu R + Apertura ({v1.TAM_APERTURA}px) + limpiarBordes + Cierre ({v1.TAM_CIERRE}px) + comp. principal + Hough mitad limpia")
     if version == "v1":
         print(
-            f"  * Copa  : Canal {v1.CANAL_COPA} + Cierre grises ({v1.TAM_CIERRE_VASOS}px) + Quitar rampa ({v1.QUITAR_RAMPA_COPA}) + "
-            f"Convex Hull ({v1.USAR_CONVEX_HULL_COPA}) + Hough centro ({v1.USAR_HOUGH_CENTRO_COPA}, sigma={v1.SIGMA_CENTRO_COPA}*R)"
+            f"  * Copa  : Canal {v1.CANAL_COPA} + Cierre grises ({v1.TAM_CIERRE_VASOS}px) + Sin rampa + "
+            f"Convex Hull + Hough centro (sigma={v1.SIGMA_CENTRO_COPA}*R)"
         )
     else:
         print(
