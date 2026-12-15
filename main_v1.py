@@ -18,7 +18,6 @@ from auxiliares import (
     limpiarBordes,
     localizarDiscoDogFov,
     preprocesarCanalCopa,
-    redondearSeguro,
 )
 from metricas import clasificarGlaucomaCdr, evaluarLocalizacion, evaluarSegmentacion
 from visualizacion import crearFiguras, imprimirSeccion, imprimirTabla
@@ -328,57 +327,7 @@ def main():
     }
     figuras = crearFiguras(imgRgb, loc, otsu, hough, metricasOtsu, metricasHough, config=configVis)
 
-    guardarEjecucion(figuras, parametros={
-        "imagen": nombreImg,
-        "metodo_tag": ETIQUETA_METODO,
-        "metodo": "Gauss FOV (R) + Otsu Disco + Preprocesado Copa (canal/sin vasos/sin rampa) + Otsu Copa + Convex Hull + Hough Elipses",
-        "espejo_horizontal": ESPEJO_HORIZONTAL,
-        "lado_guia": hough["lado_guia"],
-        "canal_copa": CANAL_COPA,
-        "tam_cierre_vasos": TAM_CIERRE_VASOS,
-        "sigma_centro_copa": SIGMA_CENTRO_COPA,
-        "sigma_gauss": SIGMA_GAUSS,
-        "sigma_fondo": SIGMA_FONDO,
-        "percentil_techo_disco": PERCENTIL_TECHO_DISCO,
-        "umbral_otsu_r": otsu["umbral_r"],
-        "umbral_otsu_g": otsu["umbral_g"],
-        "apertura": TAM_APERTURA,
-        "cierre": TAM_CIERRE,
-        "roi": TAM_ROI,
-        "tolerancia_frontera_px": TOLERANCIA_FRONTERA_PX,
-        "centroide": loc["centro"],
-        "error_centroide_px": redondearSeguro(metricasLoc["error_centroide_px"], 2),
-        "cobertura_disco_roi": redondearSeguro(metricasLoc["cobertura_disco_roi"], 4),
-        "elipse_disco": tuple(round(float(v), 1) for v in hough["elipse_disco"]) if hough["elipse_disco"] else None,
-        "elipse_copa": tuple(round(float(v), 1) for v in hough["elipse_copa"]) if hough["elipse_copa"] else None,
-        "otsu_disco_dice": redondearSeguro(metricasOtsu["disco"]["dice"], 4),
-        "otsu_disco_assd_px": redondearSeguro(metricasOtsu["disco"]["assd_px"], 2),
-        "otsu_disco_hd95_px": redondearSeguro(metricasOtsu["disco"]["hd95_px"], 2),
-        "otsu_disco_hd_px": redondearSeguro(metricasOtsu["disco"]["hd_px"], 2),
-        "otsu_disco_bf_score": redondearSeguro(metricasOtsu["disco"]["bf_score"], 4),
-        "otsu_copa_dice": redondearSeguro(metricasOtsu["copa"]["dice"], 4),
-        "otsu_copa_assd_px": redondearSeguro(metricasOtsu["copa"]["assd_px"], 2),
-        "otsu_copa_hd95_px": redondearSeguro(metricasOtsu["copa"]["hd95_px"], 2),
-        "otsu_copa_hd_px": redondearSeguro(metricasOtsu["copa"]["hd_px"], 2),
-        "otsu_copa_bf_score": redondearSeguro(metricasOtsu["copa"]["bf_score"], 4),
-        "otsu_cdr_pred": redondearSeguro(metricasOtsu["cdr"]["cdr_pred"], 4),
-        "otsu_cdr_abs_error": redondearSeguro(metricasOtsu["cdr"]["error_abs_cdr"], 4),
-        "hough_disco_dice": redondearSeguro(metricasHough["disco"]["dice"], 4),
-        "hough_disco_assd_px": redondearSeguro(metricasHough["disco"]["assd_px"], 2),
-        "hough_disco_hd95_px": redondearSeguro(metricasHough["disco"]["hd95_px"], 2),
-        "hough_disco_hd_px": redondearSeguro(metricasHough["disco"]["hd_px"], 2),
-        "hough_disco_bf_score": redondearSeguro(metricasHough["disco"]["bf_score"], 4),
-        "hough_copa_dice": redondearSeguro(metricasHough["copa"]["dice"], 4),
-        "hough_copa_assd_px": redondearSeguro(metricasHough["copa"]["assd_px"], 2),
-        "hough_copa_hd95_px": redondearSeguro(metricasHough["copa"]["hd95_px"], 2),
-        "hough_copa_hd_px": redondearSeguro(metricasHough["copa"]["hd_px"], 2),
-        "hough_copa_bf_score": redondearSeguro(metricasHough["copa"]["bf_score"], 4),
-        "hough_cdr_pred": redondearSeguro(metricasHough["cdr"]["cdr_pred"], 4),
-        "hough_cdr_gt": redondearSeguro(metricasHough["cdr"]["cdr_gt"], 4),
-        "hough_cdr_abs_error": redondearSeguro(metricasHough["cdr"]["error_abs_cdr"], 4),
-        "umbral_cdr_glaucoma": UMBRAL_CDR_GLAUCOMA,
-        "diagnostico_pred": clasificarGlaucomaCdr(metricasHough["cdr"]["cdr_pred"], UMBRAL_CDR_GLAUCOMA)[1],
-    }, carpetaBase=CARPETA_SALIDA)
+    guardarEjecucion(figuras, nombreCarpeta=f"{nombreImg}_{ETIQUETA_METODO}", carpetaBase=CARPETA_SALIDA)
 
     plt.show()
 

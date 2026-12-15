@@ -16,7 +16,6 @@ from auxiliares import (
     houghElipse,
     limpiarBordes,
     localizarDiscoDogFov,
-    redondearSeguro,
 )
 from metricas import clasificarGlaucomaCdr, evaluarLocalizacion, evaluarSegmentacion
 from visualizacion import crearFigurasV2, imprimirSeccion, imprimirTabla
@@ -322,40 +321,7 @@ def main():
     }
     figuras = crearFigurasV2(imgRgb, loc, otsuDisco, houghDisco, copaRadial, metricasOtsuDisco=metricasOtsuDisco, metricasFinal=metricasFinal, config=configVis)
 
-    guardarEjecucion(figuras, parametros={
-        "imagen": nombreImg,
-        "metodo_tag": ETIQUETA_METODO,
-        "metodo": "Gauss FOV (R) + Otsu/Hough Disco + Copa por Perfiles Radiales RGB en mitad limpia (V2)",
-        "espejo_horizontal": ESPEJO_HORIZONTAL,
-        "lado_radios": copaRadial["lado_radios"],
-        "num_radios_copa": NUM_RADIOS_COPA,
-        "angulo_max_radios": ANGULO_MAX_RADIOS,
-        "tam_cierre_1d_radio": TAM_CIERRE_1D_RADIO,
-        "fraccion_salto_rim": FRACCION_SALTO_RIM,
-        "ratio_copa_mediana": redondearSeguro(copaRadial["ratio_mediana"], 4),
-        "ratio_copa_media": redondearSeguro(copaRadial["ratio_media"], 4),
-        "sigma_gauss": SIGMA_GAUSS,
-        "sigma_fondo": SIGMA_FONDO,
-        "percentil_techo_disco": PERCENTIL_TECHO_DISCO,
-        "umbral_otsu_r": otsuDisco["umbral_r"],
-        "centroide": loc["centro"],
-        "error_centroide_px": redondearSeguro(metricasLoc["error_centroide_px"], 2),
-        "cobertura_disco_roi": redondearSeguro(metricasLoc["cobertura_disco_roi"], 4),
-        "elipse_disco": tuple(round(float(v), 1) for v in houghDisco["elipse_disco"]) if houghDisco["elipse_disco"] else None,
-        "elipse_copa": tuple(round(float(v), 1) for v in copaRadial["elipse_copa"]) if copaRadial["elipse_copa"] else None,
-        "disco_dice": redondearSeguro(metricasFinal["disco"]["dice"], 4),
-        "disco_assd_px": redondearSeguro(metricasFinal["disco"]["assd_px"], 2),
-        "disco_hd95_px": redondearSeguro(metricasFinal["disco"]["hd95_px"], 2),
-        "copa_dice": redondearSeguro(metricasFinal["copa"]["dice"], 4),
-        "copa_assd_px": redondearSeguro(metricasFinal["copa"]["assd_px"], 2),
-        "copa_hd95_px": redondearSeguro(metricasFinal["copa"]["hd95_px"], 2),
-        "copa_bf_score": redondearSeguro(metricasFinal["copa"]["bf_score"], 4),
-        "cdr_pred": redondearSeguro(metricasFinal["cdr"]["cdr_pred"], 4),
-        "cdr_gt": redondearSeguro(metricasFinal["cdr"]["cdr_gt"], 4),
-        "cdr_abs_error": redondearSeguro(metricasFinal["cdr"]["error_abs_cdr"], 4),
-        "umbral_cdr_glaucoma": UMBRAL_CDR_GLAUCOMA,
-        "diagnostico_pred": clasificarGlaucomaCdr(metricasFinal["cdr"]["cdr_pred"], UMBRAL_CDR_GLAUCOMA)[1],
-    }, carpetaBase=CARPETA_SALIDA)
+    guardarEjecucion(figuras, nombreCarpeta=f"{nombreImg}_{ETIQUETA_METODO}", carpetaBase=CARPETA_SALIDA)
 
     plt.show()
 

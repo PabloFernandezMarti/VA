@@ -31,21 +31,14 @@ def cargarImagenYgt(rutaImagen, carpetaMascaras, espejo=False):
     return nombreImg, imgRgb, gtDisco, gtCopa
 
 
-'''Guarda las figuras generadas y un archivo params.txt con los datos de la ejecucion.'''
-def guardarEjecucion(figuras, parametros=None, carpetaBase="ejecuciones"):
-    partes = [str(parametros[k]) for k in ("imagen", "metodo_tag") if parametros and k in parametros]
-    carpeta = os.path.join(carpetaBase, "_".join(partes) if partes else "ejecucion")
+'''Guarda las figuras generadas dentro de ejecuciones/<nombreCarpeta>/.'''
+def guardarEjecucion(figuras, nombreCarpeta="ejecucion", carpetaBase="ejecuciones"):
+    carpeta = os.path.join(carpetaBase, nombreCarpeta)
     os.makedirs(carpeta, exist_ok=True)
 
     for nombreArchivo, figura in figuras.items():
         if figura is not None:
             figura.savefig(os.path.join(carpeta, nombreArchivo), dpi=150, bbox_inches="tight")
-
-    # Guardamos los parametros y resultados en texto plano para poder revisarlos luego
-    if parametros:
-        with open(os.path.join(carpeta, "params.txt"), "w") as archivo:
-            for clave, valor in parametros.items():
-                archivo.write(f"{clave}: {valor}\n")
 
     print(f"Ejecucion guardada en: {carpeta}")
 
@@ -61,11 +54,6 @@ def cargarEtiquetasIndice(rutaIndex):
         for clave, valor in datos.items()
         if isinstance(valor, dict) and "label" in valor
     }
-
-
-'''Redondea un numero devolviendo None si viene vacio o como NaN.'''
-def redondearSeguro(valor, decimales=4):
-    return None if (valor is None or np.isnan(valor)) else round(float(valor), decimales)
 
 
 '''Estima y resta el fondo de iluminacion en el canal R usando solo el interior del ojo (FOV).'''
