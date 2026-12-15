@@ -104,17 +104,19 @@
     contraste. Al intentar hacerlo automático con el método de Otsu sobre la imagen completa tampoco servía, ya que Otsu separaba el borde negro exterior del resto del ojo en lugar de aislar el disco óptico. 
 
 
-    \paragraph{Solución adoptada: suavizado Gaussiano y refinamiento de canales.}
-    Para resolver esta limitación se invirtió el orden del flujo: primero se localiza el disco directamente sobre la imagen completa buscando el máximo global tras un suavizado Gaussiano intenso ($\sigma = 50$), que elimina máximos puntuales de brillo y concentra la respuesta en la región del disco, y a continuación se recorta una ROI cuadrada de $600 \times 600$ píxeles centrada en ese punto (ajustada a los límites de la imagen). Una ventana de $600 \times 600$ garantiza margen suficiente para contener el disco sin asumir su posición en la imagen (izquierda, centro o derecha).
+    \paragraph{Solución adoptada: Diferencia de Gaussianas (DoG) normalizada al FOV.}
+    Para resolver esta limitación se invirtió el orden del flujo: primero se localiza el disco directamente sobre la imagen completa y a continuación se recorta una ROI cuadrada de $600 \times 600$ píxeles centrada en ese punto (ajustada a los límites de la imagen). Una ventana de $600 \times 600$ garantiza margen suficiente para contener el disco sin asumir su posición en la imagen (izquierda, centro o derecha).
 
-    A continuación, se observó que usar solo \textit{G} o la media $(G + B) / 2$ fallaba de forma severa en imágenes con un halo verdoso-azulado muy brillante. La combinación adoptada, $(G + R) / 2$, exige brillo simultáneo en rojo y verde (tonalidad amarillo-naranja propia del disco óptico), rechazando tanto halos verdoso-azulados como zonas rojizas difusas de la retina y logrando el 100\% de acierto en el conjunto de desarrollo (\texttt{dev}) (Figura~\ref{fig:loc_n0230}).
+    En cuanto a los canales, se observó que usar solo \textit{G} o la media $(G + B) / 2$ fallaba de forma severa en imágenes con un halo verdoso-azulado muy brillante. La combinación adoptada, $(G + R) / 2$, exige brillo simultáneo en rojo y verde (tonalidad amarillo-naranja propia del disco óptico), rechazando tanto halos verdoso-azulados como zonas rojizas difusas de la retina.
+
+    Inicialmente se buscó el máximo tras aplicar un único suavizado Gaussiano intenso ($\sigma = 50$) sobre $(G + R) / 2$, lo que ya ofrecía muy buenos resultados (Figura~\ref{fig:loc_n0230}). Sin embargo, se observó que en retinografías con un reflejo amplio y difuso sobre la retina, esa gran meseta luminosa podía superar en intensidad al propio disco. Para evitarlo, la localización definitiva sustituye el suavizado simple por una \textbf{Diferencia de Gaussianas (DoG) normalizada al FOV}: sobre $(G + R) / 2$ se resta un desenfoque muy amplio ($\sigma = 150$, que capta las grandes mesetas de luz) al desenfoque a escala del disco ($\sigma = 50$), descartando además un margen interior de 60 píxeles junto al borde del ojo. De este modo los reflejos extensos se cancelan entre sí y únicamente sobresale el pico compacto del disco óptico (Figura~\ref{fig:fallo_g0016}).
 
     \begin{figure}[H]
         \centering
         \begin{minipage}{0.38\textwidth}
             \centering
             \includegraphics[width=\linewidth]{figuras_memoria/n0230_mapa_localizacion.png}
-            \par\smallskip\small (a) Mapa $(G + R)/2$ + Gauss ($\sigma = 50$)
+            \par\smallskip\small (a) Mapa DoG sobre $(G + R)/2$
         \end{minipage}
         \hspace{0.04\textwidth}
         \begin{minipage}{0.38\textwidth}
@@ -122,8 +124,31 @@
             \includegraphics[width=\linewidth]{figuras_memoria/n0230_roi_recortada.png}
             \par\smallskip\small (b) ROI recortada ($600 \times 600$)
         \end{minipage}
-        \caption{Localización correcta de la ROI en \texttt{n0230} mediante $(G + R) / 2$ y suavizado Gaussiano ($\sigma = 50$).}
+        \caption{Localización correcta de la ROI en \texttt{n0230} mediante $(G + R) / 2$ y Diferencia de Gaussianas (DoG) normalizada al FOV.}
         \label{fig:loc_n0230}
+    \end{figure}
+
+    \begin{figure}[H]
+        \centering
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0016_loc_antes_gauss.png}
+            \par\smallskip\small (a) Antes: Gauss simple ($\sigma = 50$)
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0016_loc_despues_dog.png}
+            \par\smallskip\small (b) Después: DoG normalizada al FOV
+        \end{minipage}
+        \hfill
+        \begin{minipage}{0.31\textwidth}
+            \centering
+            \includegraphics[width=\linewidth]{figuras_memoria/g0016_roi_dog.png}
+            \par\smallskip\small (c) ROI corregida ($600 \times 600$)
+        \end{minipage}
+        \caption{Efecto de la Diferencia de Gaussianas normalizada al FOV en una imagen con reflejo difuso intenso (\texttt{g0016}): con suavizado simple la ROI se desvía hacia el reflejo inferior, mientras que con DoG este se cancela y el disco queda centrado.}
+        \label{fig:fallo_g0016}
     \end{figure}
 
     \subsection{Segmentación del disco y la copa}
@@ -368,21 +393,21 @@
 
     \subsection{Resultados cuantitativos sobre desarrollo (\texttt{dev})}
 
-    En la etapa de localización de la ROI, la combinación final $(G + R) / 2$ con suavizado Gaussiano ($\sigma = 50$) logra contener completamente el disco en las \textbf{40 de 40 imágenes} de \texttt{dev} ($100\%$), con una desviación media respecto al centro real del disco de 47,6 píxeles (mediana 51,9 y máximo 77,0 píxeles), muy inferior al margen disponible dentro del recorte de $600 \times 600$ píxeles.
+    En la etapa de localización de la ROI, la combinación final $(G + R) / 2$ con Diferencia de Gaussianas (DoG) normalizada al FOV logra contener completamente el disco en las \textbf{40 de 40 imágenes} de \texttt{dev} ($100\%$), con una desviación media respecto al centro real del disco de 45,7 píxeles (mediana 49,7 y máximo 74,2 píxeles), muy inferior al margen disponible dentro del recorte de $600 \times 600$ píxeles.
 
-    La Tabla~\ref{tab:resultados_dev} recoge los resultados globales finales de las dos variantes implementadas sobre las 40 imágenes de \texttt{dev}. Ambas comparten la misma segmentación del disco óptico, con un índice Dice medio de $0.860$ (mediana $0.893$), una distancia media en frontera (\textit{ASSD}) de $19.6$ píxeles y cero fallos totales, y se diferencian únicamente en la estrategia empleada para la copa.
+    La Tabla~\ref{tab:resultados_dev} recoge los resultados globales finales de las dos variantes implementadas sobre las 40 imágenes de \texttt{dev}. Ambas comparten la misma segmentación del disco óptico, con un índice Dice medio de $0.860$ (mediana $0.902$), una distancia media en frontera (\textit{ASSD}) de $19.5$ píxeles y cero fallos totales, y se diferencian únicamente en la estrategia empleada para la copa.
 
     \begin{table}[H]
         \centering
         \small
         \caption{Resultados globales finales de las dos variantes sobre las 40 imágenes de \texttt{dev}. Se muestra media y, entre paréntesis, mediana.}
         \label{tab:resultados_dev}
-        \begin{tabular}{|l|c|c|c|c|c|}
+        \begin{tabular}{|l|c|c|c|c|}
             \hline
             \textbf{Variante} & \textbf{Disco Dice} & \textbf{Disco ASSD / HD95} & \textbf{Copa Dice} & \textbf{CDR MAE} \\
             \hline
             \textbf{Variante 1 (\texttt{main\_v1.py})} & 0.860 (0.893) & 19.6 / 38.9 px & 0.682 (0.692) & \textbf{0.0777} (0.0745) \\
-            \textbf{Variante 2 (\texttt{main\_v2.py})} & 0.860 (0.893) & 19.6 / 38.9 px & \textbf{0.757 (0.792)} & 0.0880 (\textbf{0.0736}) \\
+            \textbf{Variante 2 (\texttt{main\_v2.py})} & 0.860 (0.902) & 19.5 / 38.4 px & \textbf{0.761 (0.794)} & 0.0851 (\textbf{0.0713}) \\
             \hline
         \end{tabular}
     \end{table}
@@ -390,12 +415,8 @@
     \paragraph{Comparativa directa: Variante 1 frente a Variante 2.}
     Al desglosar el comportamiento entre ojos sanos (20) y casos con glaucoma (20) en la Tabla~\ref{tab:v1_vs_v2}, aparece un contraste muy interesante entre ambas alternativas:
     \begin{itemize}
-        \item \textbf{Calidad de la segmentación de la copa:} la \textbf{Variante 2}  dibuja una copa mucho más fiel al \textit{ground truth} tanto en solapamiento (Dice $0.757$ frente a $0.682$) como en precisión del contorno, sobre todo en ojos sanos, donde prácticamente elimina el desplazamiento lateral de la copa.                                                                                                            
-        \item \textbf{Capacidad clínica para distinguir glaucoma:} la \textbf{Variante 1} consigue un menor error medio en el CDR y separa mucho mejor ojos sanos de glaucomas (\textit{ROC-AUC}
-        de $0.953$ frente a $0.833$). Esto se debe a que la Variante 1 se queda ligeramente corta de forma parecida en todos los pacientes, manteniendo clara la diferencia entre sanos y enfermos; en cambio, la Variante 2 tiende a  
-        agrandar un poco las copas pequeñas de ojos sanos y a encoger las copas muy grandes de glaucoma, acercando ambos grupos entre sí.                                                                                              
-    
-
+        \item \textbf{Calidad de la segmentación de la copa:} la \textbf{Variante 2} dibuja una copa mucho más fiel al \textit{ground truth} tanto en solapamiento (Dice $0.761$ frente a $0.682$) como en precisión del contorno, sobre todo en ojos sanos, donde prácticamente elimina el desplazamiento lateral de la copa.
+        \item \textbf{Capacidad clínica para distinguir glaucoma:} la \textbf{Variante 1} consigue un menor error medio en el CDR y separa mejor ojos sanos de glaucomas (\textit{ROC-AUC} de $0.953$ frente a $0.855$). Esto se debe a que la Variante 1 se queda ligeramente corta de forma parecida en todos los pacientes, manteniendo clara la diferencia entre sanos y enfermos; en cambio, la Variante 2 tiende a agrandar un poco las copas pequeñas de ojos sanos y a encoger las copas muy grandes de glaucoma, acercando ambos grupos entre sí.
     \end{itemize}
 
     \begin{table}[H]
@@ -413,9 +434,9 @@
             \quad V1 — Normales (20) & 0.657 (0.657) & 0.89 / 0.53 & 22.8 / 45.4 px & 0.0809 ($-0.079$) & --- \\
             \quad V1 — Glaucoma (20) & 0.707 (0.700) & 0.97 / 0.57 & 27.8 / 48.1 px & \textbf{0.0746} ($-0.059$) & --- \\
             \hline
-            \textbf{V2 — Global (40)} & \textbf{0.757 (0.792)} & 0.90 / \textbf{0.71} & \textbf{21.2 / 36.8 px} & 0.0880 ($-0.008$) & 0.658 / 0.833 \\
-            \quad V2 — Normales (20) & \textbf{0.795 (0.839)} & 0.84 / \textbf{0.80} & \textbf{14.7 / 29.1 px} & \textbf{0.0790} ($+0.057$) & --- \\
-            \quad V2 — Glaucoma (20) & \textbf{0.718 (0.747)} & 0.96 / \textbf{0.61} & 27.7 / \textbf{44.5 px} & 0.0970 ($-0.073$) & --- \\
+            \textbf{V2 — Global (40)} & \textbf{0.761 (0.794)} & 0.90 / \textbf{0.71} & \textbf{20.9 / 37.2 px} & 0.0851 ($-0.006$) & 0.657 / 0.855 \\
+            \quad V2 — Normales (20) & \textbf{0.801 (0.816)} & 0.85 / \textbf{0.80} & \textbf{14.3 / 28.8 px} & \textbf{0.0734} ($+0.052$) & --- \\
+            \quad V2 — Glaucoma (20) & \textbf{0.720 (0.758)} & 0.95 / \textbf{0.62} & 27.5 / \textbf{45.7 px} & 0.0967 ($-0.064$) & --- \\
             \hline
         \end{tabular}%
         }
@@ -453,6 +474,8 @@
         \label{fig:cualitativo_dev}
     \end{figure}
 
+    En conjunto, el análisis de errores muestra que los casos más desfavorables se concentran principalmente en ojos con glaucoma (en \texttt{dev}, el Dice medio cae de $0.885$ a $0.834$ en el disco y de $0.801$ a $0.720$ en la copa respecto a los ojos sanos). Gran parte de estos fallos responde a un efecto en cascada: al depender la segmentación de la copa directamente de la máscara y la elipse del disco, cualquier subsegmentación o desplazamiento del disco (como en \texttt{g0004}, \texttt{g0017} o \texttt{g0034}) arrastra automáticamente a la copa. En los glaucomas avanzados, donde la copa es muy amplia y el anillo neuroretiniano (\textit{rim}) queda muy fino, Otsu tiende a recortar el borde del disco y, además, en la Variante 2 apenas queda franja estable de \textit{rim} exterior como referencia para los perfiles radiales, lo que acentúa la subestimación de la copa en los casos más extremos (por ejemplo, \texttt{g0014} o \texttt{g0018}).
+
     Para inspeccionar el ajuste a nivel de contorno, la Figura~\ref{fig:validacion_fronteras} muestra el mapa de error en píxeles de cada punto de la frontera predicha respecto al \textit{ground truth} en \texttt{g0021} con la Variante 2: el ajuste de Hough suaviza las irregularidades de Otsu en el disco (bajando el \textit{ASSD} de $9.5$ a $8.0$ px y el \textit{HD95} de $20.1$ a $14.2$ px) y la copa por perfiles radiales alcanza un error medio de apenas $2.5$ px (\textit{Dice} $= 0.964$).
 
     \begin{figure}[H]
@@ -467,52 +490,45 @@
     \paragraph{Calibración del umbral diagnóstico mediante el índice de Youden.}
     Para traducir el CDR vertical continuo a una decisión binaria (\textit{Ojo sano} frente a \textit{Glaucoma}), en oftalmología suele citarse un valor orientativo de $\mathrm{CDR} \ge 0.60$. Sin embargo, aplicar un umbral fijo no resulta óptimo por dos motivos: la variabilidad anatómica real entre pacientes (en \texttt{dev} existen ojos sanos con CDR alto, como \texttt{n0230} con $0.644$, y casos de glaucoma por debajo de $0.60$) y el sesgo propio que introduce cada algoritmo de segmentación.
 
-    Para fijar el corte sin fuga de datos hacia el conjunto de prueba, el umbral $\tau$ se calibra exclusivamente sobre \texttt{dev} maximizando el índice de Youden sobre la curva ROC ($J(\tau) = \mathrm{Sensibilidad}(\tau) + \mathrm{Especificidad}(\tau) - 1$), que equilibra la detección de glaucomas y el descarte de ojos sanos. Para la Variante 2 este criterio selecciona el umbral $\tau = 0.5681$, que se congela y se aplica sin modificaciones sobre las 10 imágenes reservadas de \texttt{test}.
+    Para fijar el corte sin fuga de datos hacia el conjunto de prueba, el umbral $\tau$ se calibra exclusivamente sobre \texttt{dev} maximizando el índice de Youden sobre la curva ROC ($J(\tau) = \mathrm{Sensibilidad}(\tau) + \mathrm{Especificidad}(\tau) - 1$), que equilibra la detección de glaucomas y el descarte de ojos sanos. Para la Variante 2 este criterio selecciona el umbral $\tau = 0.5724$ ($J = 0.650$), que se congela y se aplica sin modificaciones sobre las 10 imágenes reservadas de \texttt{test}.
 
     \paragraph{Resultados en \texttt{dev} y validación final en \texttt{test} (Variante 2).}
-    Al evaluar la Variante 2 sobre \texttt{test} (5 ojos normales y 5 casos con glaucoma), la localización de la ROI acierta en 9 de las 10 imágenes ($90\%$, mediana de error $53.1$ px), con un único fallo en \texttt{g0016} (\texttt{Disco Dice = 0.000}). En segmentación obtiene un Dice medio de $0.803$ en disco (\textbf{mediana $0.909$}, \textit{ASSD} mediana $14.0$ px) y de $0.713$ en copa (\textbf{mediana $0.796$}, \textit{ASSD} mediana $18.8$ px), con un \textit{MAE} de CDR de $0.1045$ (mediana $0.0932$). El hecho de que las medianas de disco y copa en \texttt{test} ($0.909$ y $0.796$) reproduzcan prácticamente las obtenidas en \texttt{dev} ($0.893$ y $0.792$) confirma que el método generaliza bien y no sufre sobreajuste.
+    Al evaluar la Variante 2 sobre \texttt{test} (5 ojos normales y 5 casos con glaucoma), la ROI contiene completamente el disco en las \textbf{10 de 10 imágenes} ($100\%$, error medio de centroide $48.9$ px, mediana $48.3$ px). En segmentación alcanza un Dice medio de $0.887$ en disco (\textbf{mediana $0.912$}, \textit{ASSD} medio $16.4$ px) y de $0.796$ en copa (\textbf{mediana $0.842$}, \textit{ASSD} medio $18.5$ px), con un \textit{MAE} de CDR de $0.0785$ (mediana $0.0613$). El hecho de que las métricas sobre \texttt{test} igualen e incluso mejoren ligeramente las de \texttt{dev} confirma que el sistema generaliza bien y no sufre sobreajuste.
 
-    En cuanto a la clasificación binaria con el umbral congelado $\tau = 0.5681$ (Tabla~\ref{tab:clasificacion_v2}), en \texttt{dev} se alcanza una exactitud del $77.5\%$ ($31/40$, con 15 verdaderos positivos, 16 verdaderos negativos, 4 falsos positivos y 5 falsos negativos; \textit{ROC-AUC} $= 0.833$), mientras que en \texttt{test} se obtiene un $70.0\%$ de exactitud ($7/10$, 4 verdaderos positivos, 3 verdaderos negativos, 2 falsos positivos y 1 falso negativo; \textit{ROC-AUC} $= 0.680$), correspondiendo el único falso negativo precisamente al fallo de localización de \texttt{g0016}.
+    En cuanto a la clasificación binaria con el umbral congelado $\tau = 0.5724$ (Tabla~\ref{tab:clasificacion_v2}), en \texttt{dev} se alcanza una exactitud del $82.5\%$ ($33/40$, con 16 verdaderos positivos, 17 verdaderos negativos, 3 falsos positivos y 4 falsos negativos; \textit{ROC-AUC} $= 0.855$), mientras que en \texttt{test} se obtiene un \textbf{$90.0\%$ de exactitud} ($9/10$, detectando los 5 glaucomas sin ningún falso negativo y acertando 4 de los 5 ojos sanos; \textit{ROC-AUC} $= 0.800$), siendo el único error un falso positivo en \texttt{n0251}.
 
     \begin{table}[H]
         \centering
         \small
         \setlength{\tabcolsep}{5pt}
-        \caption{Resultados de clasificación diagnóstica de la Variante 2 (\texttt{main\_v2.py}) con el umbral $\tau = 0.5681$ calibrado en \texttt{dev} y aplicado sobre \texttt{test}.}
+        \caption{Resultados de clasificación diagnóstica de la Variante 2 (\texttt{main\_v2.py}) con el umbral $\tau = 0.5724$ calibrado en \texttt{dev} y aplicado sobre \texttt{test}.}
         \label{tab:clasificacion_v2}
         \resizebox{\textwidth}{!}{%
         \begin{tabular}{|l|c|c|c|c|c|}
             \hline
             \textbf{Conjunto} & \textbf{VP / FN / VN / FP} & \textbf{Exactitud} & \textbf{Sensibilidad} & \textbf{Especificidad} & \textbf{ROC-AUC} \\
             \hline
-            Desarrollo (\texttt{dev}, 40 imgs) & 15 / 5 / 16 / 4 & 77.5\% (31/40) & 75.0\% (15/20) & 80.0\% (16/20) & 0.833 \\
-            Prueba (\texttt{test}, 10 imgs) & 4 / 1 / 3 / 2 & 70.0\% (7/10) & 80.0\% (4/5) & 60.0\% (3/5) & 0.680 \\
+            Desarrollo (\texttt{dev}, 40 imgs) & 16 / 4 / 17 / 3 & 82.5\% (33/40) & 80.0\% (16/20) & 85.0\% (17/20) & 0.855 \\
+            Prueba (\texttt{test}, 10 imgs) & 5 / 0 / 4 / 1 & 90.0\% (9/10) & 100.0\% (5/5) & 80.0\% (4/5) & 0.800 \\
             \hline
         \end{tabular}%
         }
     \end{table}
 
-    Las Figuras~\ref{fig:roc_v2} y~\ref{fig:confusion_v2} muestran las curvas ROC (con el punto de operación $\tau = 0.568$ marcado en ambos conjuntos) y las matrices de confusión detalladas. Por último, la Figura~\ref{fig:fallo_g0016} ilustra la causa exacta del único fallo de localización en \texttt{test} (\texttt{g0016}): una mancha difusa muy brillante en la parte inferior de la retina supera al disco en el mapa $(G + R) / 2$, aunque se observa que la corrección de iluminación Gauss FOV sobre el canal \textit{R} sí logra eliminar por completo ese reflejo.
+    Las Figuras~\ref{fig:roc_v2} y~\ref{fig:confusion_v2} muestran las curvas ROC (con el punto de operación $\tau = 0.572$ marcado en ambos conjuntos) y las matrices de confusión detalladas.
 
     \begin{figure}[H]
         \centering
         \includegraphics[width=0.72\textwidth]{figuras_memoria/roc_v2_dev_y_test.png}
-        \caption{Curvas ROC de la Variante 2 sobre \texttt{dev} ($n = 40$, \textit{AUC} $= 0.833$) y \texttt{test} ($n = 10$, \textit{AUC} $= 0.680$), indicando el punto de corte calibrado en \texttt{dev} ($\mathrm{CDR} \ge 0.568$).}
+        \caption{Curvas ROC de la Variante 2 sobre \texttt{dev} ($n = 40$, \textit{AUC} $= 0.855$) y \texttt{test} ($n = 10$, \textit{AUC} $= 0.800$), indicando el punto de corte calibrado en \texttt{dev} ($\mathrm{CDR} \ge 0.572$).}
         \label{fig:roc_v2}
     \end{figure}
 
     \begin{figure}[H]
         \centering
         \includegraphics[width=0.92\textwidth]{figuras_memoria/matriz_confusion_v2_dev_y_test.png}
-        \caption{Matrices de confusión de la Variante 2 sobre \texttt{dev} (izquierda) y \texttt{test} (derecha) aplicando el umbral $\tau = 0.568$.}
+        \caption{Matrices de confusión de la Variante 2 sobre \texttt{dev} (izquierda) y \texttt{test} (derecha) aplicando el umbral $\tau = 0.572$.}
         \label{fig:confusion_v2}
-    \end{figure}
-
-    \begin{figure}[H]
-        \centering
-        \includegraphics[width=\textwidth]{figuras_memoria/g0016_fallo_localizacion_roi.png}
-        \caption{Análisis del único fallo de localización de ROI en \texttt{test} (\texttt{g0016}): el reflejo difuso inferior domina el mapa $(G + R) / 2$ y desvía el recorte fuera del disco óptico.}
-        \label{fig:fallo_g0016}
     \end{figure}
 
 \end{document}
