@@ -3,62 +3,56 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt
 
 
-# --- Utilidades de máscaras y fronteras ---
-
-def mascaraRoiAImagen(mascara_roi, caja_roi, forma_img):
-    """Coloca una máscara recortada en la ROI de vuelta en las coordenadas de la imagen completa."""
-    x1, y1, x2, y2 = caja_roi
-    completa = np.zeros(forma_img[:2], dtype=np.uint8)
-    completa[y1:y2, x1:x2] = (mascara_roi > 0).astype(np.uint8)
+'''Coloca una mascara recortada en la ROI de vuelta en las coordenadas de la imagen completa.'''
+def mascaraRoiAImagen(mascaraRoi, cajaRoi, formaImg):
+    x1, y1, x2, y2 = cajaRoi
+    completa = np.zeros(formaImg[:2], dtype=np.uint8)
+    completa[y1:y2, x1:x2] = (mascaraRoi > 0).astype(np.uint8)
     return completa
 
 
-def extraerFrontera(mascara_bin):
-    """Extrae el borde interior de 1 píxel restando la máscara erosionada a la original."""
-    mascara = (mascara_bin > 0).astype(np.uint8)
-    kernel_3 = np.ones((3, 3), np.uint8)
-    # Usar borde exterior constante a 0 para no perder contorno si la máscara toca el límite de la imagen
-    erosion = cv2.erode(mascara, kernel_3, borderType=cv2.BORDER_CONSTANT, borderValue=0)
+'''Extrae el borde interior de 1 pixel de una mascara binaria.'''
+def extraerFrontera(mascaraBin):
+    mascara = (mascaraBin > 0).astype(np.uint8)
+    kernel3 = np.ones((3, 3), np.uint8)
+    # Rellenamos el borde exterior con ceros para conservar el contorno si toca el limite de la imagen
+    erosion = cv2.erode(mascara, kernel3, borderType=cv2.BORDER_CONSTANT, borderValue=0)
     return (mascara - erosion).astype(np.uint8)
 
 
+'''Calcula las distancias euclideas en pixeles entre el contorno predicho y el contorno real.'''
 def calcularDistanciasFrontera(pred, gt):
-    """Calcula las distancias euclídeas (en píxeles) entre el contorno predicho y el contorno GT."""
-    frontera_pred = extraerFrontera(pred)
-    frontera_gt = extraerFrontera(gt)
+    fronteraPred = extraerFrontera(pred)
+    fronteraGt = extraerFrontera(gt)
 
-    filas_pred, cols_pred = np.nonzero(frontera_pred)
-    filas_gt, cols_gt = np.nonzero(frontera_gt)
-    if cols_pred.size == 0 or cols_gt.size == 0:
+    filasPred, colsPred = np.nonzero(fronteraPred)
+    filasGt, colsGt = np.nonzero(fronteraGt)
+    if colsPred.size == 0 or colsGt.size == 0:
         vacio = np.array([], dtype=np.float64)
-        return vacio, vacio, frontera_pred, frontera_gt
+        return vacio, vacio, fronteraPred, fronteraGt
 
-    # Recortar a la caja mínima que engloba ambos contornos para acelerar el cálculo sin perder exactitud
-    y_min = max(0, int(min(filas_pred.min(), filas_gt.min())) - 1)
-    y_max = min(pred.shape[0], int(max(filas_pred.max(), filas_gt.max())) + 2)
-    x_min = max(0, int(min(cols_pred.min(), cols_gt.min())) - 1)
-    x_max = min(pred.shape[1], int(max(cols_pred.max(), cols_gt.max())) + 2)
+    # Recortamos a la caja minima que contiene ambos contornos para calcular mas rapido
+    yMin = max(0, int(min(filasPred.min(), filasGt.min())) - 1)
+    yMax = min(pred.shape[0], int(max(filasPred.max(), filasGt.max())) + 2)
+    xMin = max(0, int(min(colsPred.min(), colsGt.min())) - 1)
+    xMax = min(pred.shape[1], int(max(colsPred.max(), colsGt.max())) + 2)
 
-    borde_pred_recorte = frontera_pred[y_min:y_max, x_min:x_max]
-    borde_gt_recorte = frontera_gt[y_min:y_max, x_min:x_max]
+    bordePredRecorte = fronteraPred[yMin:yMax, xMin:xMax]
+    bordeGtRecorte = fronteraGt[yMin:yMax, xMin:xMax]
 
-    # Transformada de distancia: para cada píxel calcula a cuántos píxeles está del contorno más cercano
-    # (distance_transform_edt mide distancia a los ceros, por eso se invierte con "== 0")
-    mapa_dist_a_gt = distance_transform_edt(borde_gt_recorte == 0)
-    mapa_dist_a_pred = distance_transform_edt(borde_pred_recorte == 0)
+    # distance_transform_edt mide la distancia a los ceros, por eso invertimos la mascara
+    mapaDistAGt = distance_transform_edt(bordeGtRecorte == 0)
+    mapaDistAPred = distance_transform_edt(bordePredRecorte == 0)
 
-    # Quedarse con la distancia desde cada píxel del borde predicho al borde GT (y viceversa)
-    dist_pred_a_gt = mapa_dist_a_gt[borde_pred_recorte == 1]
-    dist_gt_a_pred = mapa_dist_a_pred[borde_gt_recorte == 1]
+    distPredAGt = mapaDistAGt[bordePredRecorte == 1]
+    distGtAPred = mapaDistAPred[bordeGtRecorte == 1]
 
-    return dist_pred_a_gt, dist_gt_a_pred, frontera_pred, frontera_gt
+    return distPredAGt, distGtAPred, fronteraPred, fronteraGt
 
 
-# --- Métricas de localización del disco y la ROI ---
-
-def evaluarLocalizacion(centro_pred, caja_roi, gt_disco):
-    """Mide el error del centro detectado y qué porcentaje del disco GT queda dentro de la ROI."""
-    filas, cols = np.nonzero(gt_disco)
+'''Evalua el error del centro detectado y que fraccion del disco real entra dentro de la ROI.'''
+def evaluarLocalizacion(centroPred, cajaRoi, gtDisco):
+    filas, cols = np.nonzero(gtDisco)
     if cols.size == 0:
         return {
             "centro_gt": (np.nan, np.nan),
@@ -67,43 +61,41 @@ def evaluarLocalizacion(centro_pred, caja_roi, gt_disco):
             "disco_completo_en_roi": False,
         }
 
-    # Distancia euclídea entre el centro detectado y el centroide real del disco GT
-    cx_gt, cy_gt = float(cols.mean()), float(filas.mean())
-    cx_pred, cy_pred = float(centro_pred[0]), float(centro_pred[1])
-    error_centroide = float(np.hypot(cx_pred - cx_gt, cy_pred - cy_gt))
+    # Distancia en pixeles entre el centro estimado y el centro real del disco
+    cxGt, cyGt = float(cols.mean()), float(filas.mean())
+    cxPred, cyPred = float(centroPred[0]), float(centroPred[1])
+    errorCentroide = float(np.hypot(cxPred - cxGt, cyPred - cyGt))
 
-    # Fracción de píxeles del disco GT que caen dentro del recorte de la ROI
-    x1, y1, x2, y2 = caja_roi
-    area_gt = int(np.count_nonzero(gt_disco))
-    area_en_roi = int(np.count_nonzero(gt_disco[y1:y2, x1:x2]))
-    cobertura = area_en_roi / area_gt
+    # Porcentaje de pixeles del disco real que caen dentro de la ROI recortada
+    x1, y1, x2, y2 = cajaRoi
+    areaGt = int(np.count_nonzero(gtDisco))
+    areaEnRoi = int(np.count_nonzero(gtDisco[y1:y2, x1:x2]))
+    cobertura = areaEnRoi / areaGt
 
     return {
-        "centro_gt": (cx_gt, cy_gt),
-        "error_centroide_px": error_centroide,
+        "centro_gt": (cxGt, cyGt),
+        "error_centroide_px": errorCentroide,
         "cobertura_disco_roi": float(cobertura),
-        "disco_completo_en_roi": bool(area_en_roi == area_gt),
+        "disco_completo_en_roi": bool(areaEnRoi == areaGt),
     }
 
 
-# --- Métricas de segmentación (región y frontera) ---
-
+'''Calcula Dice, IoU, precision y sensibilidad comparando dos mascaras binarias.'''
 def metricasRegion(pred, gt):
-    """Calcula Dice, IoU, precisión y sensibilidad comparando dos máscaras binarias."""
-    mascara_pred = pred > 0
-    mascara_gt = gt > 0
+    mascaraPred = pred > 0
+    mascaraGt = gt > 0
 
-    aciertos = int(np.count_nonzero(mascara_pred & mascara_gt))
-    falsos_pos = int(np.count_nonzero(mascara_pred & ~mascara_gt))
-    falsos_neg = int(np.count_nonzero(~mascara_pred & mascara_gt))
+    aciertos = int(np.count_nonzero(mascaraPred & mascaraGt))
+    falsosPos = int(np.count_nonzero(mascaraPred & ~mascaraGt))
+    falsosNeg = int(np.count_nonzero(~mascaraPred & mascaraGt))
 
-    if aciertos + falsos_pos + falsos_neg == 0:
+    if aciertos + falsosPos + falsosNeg == 0:
         return {"dice": 1.0, "iou": 1.0, "precision": 1.0, "sensibilidad": 1.0}
 
-    dice = (2.0 * aciertos) / (2 * aciertos + falsos_pos + falsos_neg)
-    iou = aciertos / (aciertos + falsos_pos + falsos_neg)
-    precision = aciertos / (aciertos + falsos_pos) if (aciertos + falsos_pos) > 0 else 0.0
-    sensibilidad = aciertos / (aciertos + falsos_neg) if (aciertos + falsos_neg) > 0 else 0.0
+    dice = (2.0 * aciertos) / (2 * aciertos + falsosPos + falsosNeg)
+    iou = aciertos / (aciertos + falsosPos + falsosNeg)
+    precision = aciertos / (aciertos + falsosPos) if (aciertos + falsosPos) > 0 else 0.0
+    sensibilidad = aciertos / (aciertos + falsosNeg) if (aciertos + falsosNeg) > 0 else 0.0
 
     return {
         "dice": float(dice),
@@ -113,180 +105,176 @@ def metricasRegion(pred, gt):
     }
 
 
-def metricasFrontera(pred, gt, tolerancia_px=5.0):
-    """Calcula métricas de contorno en píxeles: ASSD, Hausdorff (HD y HD95) y BF-score."""
-    dist_pred_a_gt, dist_gt_a_pred, frontera_pred, frontera_gt = calcularDistanciasFrontera(pred, gt)
+'''Calcula las metricas de contorno en pixeles: ASSD, Hausdorff (HD y HD95) y BF-score.'''
+def metricasFrontera(pred, gt, toleranciaPx=5.0):
+    distPredAGt, distGtAPred, fronteraPred, fronteraGt = calcularDistanciasFrontera(pred, gt)
 
-    # Casos límite cuando alguna de las dos máscaras está vacía
-    vacia_pred = not np.any(frontera_pred)
-    vacia_gt = not np.any(frontera_gt)
-    if vacia_pred and vacia_gt:
+    # Controlamos los casos en los que alguna mascara viene vacia
+    vaciaPred = not np.any(fronteraPred)
+    vaciaGt = not np.any(fronteraGt)
+    if vaciaPred and vaciaGt:
         return {
             "assd_px": 0.0, "hd_px": 0.0, "hd95_px": 0.0,
             "precision_frontera": 1.0, "sensibilidad_frontera": 1.0, "bf_score": 1.0,
-            "tolerancia_px": float(tolerancia_px),
+            "tolerancia_px": float(toleranciaPx),
         }
-    if vacia_pred or vacia_gt:
+    if vaciaPred or vaciaGt:
         return {
             "assd_px": np.nan, "hd_px": np.nan, "hd95_px": np.nan,
             "precision_frontera": 0.0, "sensibilidad_frontera": 0.0, "bf_score": 0.0,
-            "tolerancia_px": float(tolerancia_px),
+            "tolerancia_px": float(toleranciaPx),
         }
 
-    # Distancias simétricas juntando ambos sentidos (pred -> GT y GT -> pred)
-    distancias_simetricas = np.concatenate([dist_pred_a_gt, dist_gt_a_pred])
-    assd = float(np.mean(distancias_simetricas))
-    hd = float(max(np.max(dist_pred_a_gt), np.max(dist_gt_a_pred)))
-    hd95 = float(np.percentile(distancias_simetricas, 95))
+    # Unimos ambos sentidos (pred -> GT y GT -> pred) para obtener distancias simetricas
+    distanciasSimetricas = np.concatenate([distPredAGt, distGtAPred])
+    assd = float(np.mean(distanciasSimetricas))
+    hd = float(max(np.max(distPredAGt), np.max(distGtAPred)))
+    hd95 = float(np.percentile(distanciasSimetricas, 95))
 
-    # Fracción de contorno que queda dentro de la tolerancia permitida (en píxeles)
-    prec_frontera = float(np.mean(dist_pred_a_gt <= tolerancia_px))
-    sens_frontera = float(np.mean(dist_gt_a_pred <= tolerancia_px))
-    suma = prec_frontera + sens_frontera
-    bf_score = (2.0 * prec_frontera * sens_frontera / suma) if suma > 0 else 0.0
+    # Porcentaje de puntos de contorno que quedan a menos de toleranciaPx del contorno real
+    precFrontera = float(np.mean(distPredAGt <= toleranciaPx))
+    sensFrontera = float(np.mean(distGtAPred <= toleranciaPx))
+    suma = precFrontera + sensFrontera
+    bfScore = (2.0 * precFrontera * sensFrontera / suma) if suma > 0 else 0.0
 
     return {
         "assd_px": assd,
         "hd_px": hd,
         "hd95_px": hd95,
-        "precision_frontera": prec_frontera,
-        "sensibilidad_frontera": sens_frontera,
-        "bf_score": float(bf_score),
-        "tolerancia_px": float(tolerancia_px),
+        "precision_frontera": precFrontera,
+        "sensibilidad_frontera": sensFrontera,
+        "bf_score": float(bfScore),
+        "tolerancia_px": float(toleranciaPx),
     }
 
 
-def evaluarMascara(pred, gt, tolerancia_px=5.0):
-    """Combina las métricas de región y de frontera en un único diccionario."""
+'''Agrupa las metricas de region y de frontera de una mascara en un solo diccionario.'''
+def evaluarMascara(pred, gt, toleranciaPx=5.0):
     resultados = {}
     resultados.update(metricasRegion(pred, gt))
-    resultados.update(metricasFrontera(pred, gt, tolerancia_px=tolerancia_px))
+    resultados.update(metricasFrontera(pred, gt, toleranciaPx=toleranciaPx))
     return resultados
 
 
+'''Genera un mapa 2D con la distancia en pixeles desde cada punto del contorno predicho al real.'''
 def mapaErrorFrontera(pred, gt):
-    """Genera un mapa 2D con la distancia (px) de cada píxel del contorno predicho al contorno GT."""
-    frontera_pred = extraerFrontera(pred)
-    frontera_gt = extraerFrontera(gt)
-    mapa_error = np.full(pred.shape[:2], np.nan, dtype=np.float32)
+    fronteraPred = extraerFrontera(pred)
+    fronteraGt = extraerFrontera(gt)
+    mapaError = np.full(pred.shape[:2], np.nan, dtype=np.float32)
 
-    if np.any(frontera_pred) and np.any(frontera_gt):
-        mapa_dist_a_gt = distance_transform_edt(frontera_gt == 0)
-        mapa_error[frontera_pred == 1] = mapa_dist_a_gt[frontera_pred == 1]
+    if np.any(fronteraPred) and np.any(fronteraGt):
+        mapaDistAGt = distance_transform_edt(fronteraGt == 0)
+        mapaError[fronteraPred == 1] = mapaDistAGt[fronteraPred == 1]
 
-    return mapa_error, frontera_pred, frontera_gt
+    return mapaError, fronteraPred, fronteraGt
 
 
-# --- Cálculo y evaluación del CDR (ratio copa-disco vertical) ---
-
-def calcularAlturaMascara(mascara_bin):
-    """Devuelve la altura vertical (en píxeles) de una máscara binaria."""
-    filas = np.nonzero(mascara_bin)[0]
+'''Calcula la altura vertical en pixeles de una mascara binaria.'''
+def calcularAlturaMascara(mascaraBin):
+    filas = np.nonzero(mascaraBin)[0]
     if filas.size == 0:
         return 0
     return int(filas.max() - filas.min() + 1)
 
 
-def calcularCdr(mascara_disco, mascara_copa):
-    """Calcula el ratio copa-disco vertical (altura de la copa dividida entre altura del disco)."""
-    altura_disco = calcularAlturaMascara(mascara_disco)
-    altura_copa = calcularAlturaMascara(mascara_copa)
-    cdr = (altura_copa / altura_disco) if altura_disco > 0 else np.nan
-    return float(cdr), altura_disco, altura_copa
+'''Calcula el cociente copa-disco vertical (CDR) a partir de las dos mascaras.'''
+def calcularCdr(mascaraDisco, mascaraCopa):
+    alturaDisco = calcularAlturaMascara(mascaraDisco)
+    alturaCopa = calcularAlturaMascara(mascaraCopa)
+    cdr = (alturaCopa / alturaDisco) if alturaDisco > 0 else np.nan
+    return float(cdr), alturaDisco, alturaCopa
 
 
-def evaluarCdr(pred_disco, pred_copa, gt_disco, gt_copa):
-    """Compara el CDR predicho frente al CDR real del Ground Truth."""
-    cdr_pred, altura_disco_pred, altura_copa_pred = calcularCdr(pred_disco, pred_copa)
-    cdr_gt, altura_disco_gt, altura_copa_gt = calcularCdr(gt_disco, gt_copa)
+'''Compara el CDR predicho frente al CDR real del Ground Truth.'''
+def evaluarCdr(predDisco, predCopa, gtDisco, gtCopa):
+    cdrPred, alturaDiscoPred, alturaCopaPred = calcularCdr(predDisco, predCopa)
+    cdrGt, alturaDiscoGt, alturaCopaGt = calcularCdr(gtDisco, gtCopa)
 
-    if np.isnan(cdr_pred) or np.isnan(cdr_gt):
-        error_cdr = np.nan
-        error_abs_cdr = np.nan
+    if np.isnan(cdrPred) or np.isnan(cdrGt):
+        errorCdr = np.nan
+        errorAbsCdr = np.nan
     else:
-        error_cdr = float(cdr_pred - cdr_gt)
-        error_abs_cdr = float(abs(error_cdr))
+        errorCdr = float(cdrPred - cdrGt)
+        errorAbsCdr = float(abs(errorCdr))
 
     return {
-        "cdr_pred": cdr_pred,
-        "cdr_gt": cdr_gt,
-        "error_cdr": error_cdr,
-        "error_abs_cdr": error_abs_cdr,
-        "altura_disco_pred": altura_disco_pred,
-        "altura_copa_pred": altura_copa_pred,
-        "altura_disco_gt": altura_disco_gt,
-        "altura_copa_gt": altura_copa_gt,
+        "cdr_pred": cdrPred,
+        "cdr_gt": cdrGt,
+        "error_cdr": errorCdr,
+        "error_abs_cdr": errorAbsCdr,
+        "altura_disco_pred": alturaDiscoPred,
+        "altura_copa_pred": alturaCopaPred,
+        "altura_disco_gt": alturaDiscoGt,
+        "altura_copa_gt": alturaCopaGt,
     }
 
 
-# --- Clasificación binaria (Ojo sano vs. Glaucoma), matriz de confusión y curva ROC ---
-
-def clasificarGlaucomaCdr(cdr_pred, umbral_cdr):
-    """Clasifica una imagen como glaucoma (1) u ojo sano (0) a partir del CDR vertical."""
-    if cdr_pred is None or np.isnan(cdr_pred):
+'''Clasifica una imagen como Glaucoma (1) u Ojo sano (0) segun el umbral de CDR.'''
+def clasificarGlaucomaCdr(cdrPred, umbralCdr):
+    if cdrPred is None or np.isnan(cdrPred):
         return None, "Indeterminado"
-    es_glaucoma = bool(float(cdr_pred) >= float(umbral_cdr))
-    return (1, "Glaucoma") if es_glaucoma else (0, "Ojo sano")
+    esGlaucoma = bool(float(cdrPred) >= float(umbralCdr))
+    return (1, "Glaucoma") if esGlaucoma else (0, "Ojo sano")
 
 
-def evaluarClasificacionBinaria(etiquetas_gt, scores_cdr, umbral_cdr):
-    """Calcula VP, VN, FP, FN, porcentajes por clase/total, exactitud, sensibilidad y especificidad."""
-    y_true = np.asarray(etiquetas_gt, dtype=np.int64)
-    scores = np.asarray(scores_cdr, dtype=np.float64)
+'''Calcula la matriz de confusion (VP, FN, VN, FP) y las metricas de clasificacion binaria.'''
+def evaluarClasificacionBinaria(etiquetasGt, scoresCdr, umbralCdr):
+    yTrue = np.asarray(etiquetasGt, dtype=np.int64)
+    scores = np.asarray(scoresCdr, dtype=np.float64)
     validos = ~np.isnan(scores)
-    y_true = y_true[validos]
+    yTrue = yTrue[validos]
     scores = scores[validos]
 
-    y_pred = (scores >= float(umbral_cdr)).astype(np.int64)
-    vp = int(np.sum((y_true == 1) & (y_pred == 1)))
-    fn = int(np.sum((y_true == 1) & (y_pred == 0)))
-    vn = int(np.sum((y_true == 0) & (y_pred == 0)))
-    fp = int(np.sum((y_true == 0) & (y_pred == 1)))
+    yPred = (scores >= float(umbralCdr)).astype(np.int64)
+    vp = int(np.sum((yTrue == 1) & (yPred == 1)))
+    fn = int(np.sum((yTrue == 1) & (yPred == 0)))
+    vn = int(np.sum((yTrue == 0) & (yPred == 0)))
+    fp = int(np.sum((yTrue == 0) & (yPred == 1)))
 
-    n_glaucoma = vp + fn
-    n_normal = vn + fp
-    n_total = n_glaucoma + n_normal
+    numGlaucoma = vp + fn
+    numNormal = vn + fp
+    numTotal = numGlaucoma + numNormal
 
-    sensibilidad = (vp / n_glaucoma) if n_glaucoma > 0 else np.nan
-    especificidad = (vn / n_normal) if n_normal > 0 else np.nan
-    exactitud = ((vp + vn) / n_total) if n_total > 0 else np.nan
-    youden_j = (sensibilidad + especificidad - 1.0) if (n_glaucoma > 0 and n_normal > 0) else np.nan
+    sensibilidad = (vp / numGlaucoma) if numGlaucoma > 0 else np.nan
+    especificidad = (vn / numNormal) if numNormal > 0 else np.nan
+    exactitud = ((vp + vn) / numTotal) if numTotal > 0 else np.nan
+    youdenJ = (sensibilidad + especificidad - 1.0) if (numGlaucoma > 0 and numNormal > 0) else np.nan
 
     return {
-        "umbral_cdr": float(umbral_cdr),
+        "umbral_cdr": float(umbralCdr),
         "vp": vp,
         "fn": fn,
         "vn": vn,
         "fp": fp,
-        "n_glaucoma": n_glaucoma,
-        "n_normal": n_normal,
-        "n_total": n_total,
-        "pct_vp_clase": (100.0 * vp / n_glaucoma) if n_glaucoma > 0 else np.nan,
-        "pct_fn_clase": (100.0 * fn / n_glaucoma) if n_glaucoma > 0 else np.nan,
-        "pct_vn_clase": (100.0 * vn / n_normal) if n_normal > 0 else np.nan,
-        "pct_fp_clase": (100.0 * fp / n_normal) if n_normal > 0 else np.nan,
-        "pct_vp_total": (100.0 * vp / n_total) if n_total > 0 else np.nan,
-        "pct_fn_total": (100.0 * fn / n_total) if n_total > 0 else np.nan,
-        "pct_vn_total": (100.0 * vn / n_total) if n_total > 0 else np.nan,
-        "pct_fp_total": (100.0 * fp / n_total) if n_total > 0 else np.nan,
+        "n_glaucoma": numGlaucoma,
+        "n_normal": numNormal,
+        "n_total": numTotal,
+        "pct_vp_clase": (100.0 * vp / numGlaucoma) if numGlaucoma > 0 else np.nan,
+        "pct_fn_clase": (100.0 * fn / numGlaucoma) if numGlaucoma > 0 else np.nan,
+        "pct_vn_clase": (100.0 * vn / numNormal) if numNormal > 0 else np.nan,
+        "pct_fp_clase": (100.0 * fp / numNormal) if numNormal > 0 else np.nan,
+        "pct_vp_total": (100.0 * vp / numTotal) if numTotal > 0 else np.nan,
+        "pct_fn_total": (100.0 * fn / numTotal) if numTotal > 0 else np.nan,
+        "pct_vn_total": (100.0 * vn / numTotal) if numTotal > 0 else np.nan,
+        "pct_fp_total": (100.0 * fp / numTotal) if numTotal > 0 else np.nan,
         "sensibilidad": float(sensibilidad),
         "especificidad": float(especificidad),
         "exactitud": float(exactitud),
-        "youden_j": float(youden_j),
+        "youden_j": float(youdenJ),
     }
 
 
-def calcularCurvaRoc(etiquetas_gt, scores_cdr):
-    """Calcula los puntos (FPR, TPR), umbrales y el área bajo la curva ROC (ROC-AUC)."""
-    y_true = np.asarray(etiquetas_gt, dtype=np.int64)
-    scores = np.asarray(scores_cdr, dtype=np.float64)
+'''Calcula los puntos (FPR, TPR) de la curva ROC y el area bajo la curva (AUC).'''
+def calcularCurvaRoc(etiquetasGt, scoresCdr):
+    yTrue = np.asarray(etiquetasGt, dtype=np.int64)
+    scores = np.asarray(scoresCdr, dtype=np.float64)
     validos = ~np.isnan(scores)
-    y_true = y_true[validos]
+    yTrue = yTrue[validos]
     scores = scores[validos]
 
-    n_pos = int(np.sum(y_true == 1))
-    n_neg = int(np.sum(y_true == 0))
-    if n_pos == 0 or n_neg == 0:
+    numPos = int(np.sum(yTrue == 1))
+    numNeg = int(np.sum(yTrue == 0))
+    if numPos == 0 or numNeg == 0:
         return {
             "fpr": np.array([0.0, 1.0], dtype=np.float64),
             "tpr": np.array([0.0, 1.0], dtype=np.float64),
@@ -294,18 +282,18 @@ def calcularCurvaRoc(etiquetas_gt, scores_cdr):
             "auc": np.nan,
         }
 
-    # Evaluar todos los umbrales únicos en orden descendente (gestiona empates con segmentos diagonales exactos)
+    # Probamos todos los valores unicos de CDR de mayor a menor para construir la curva
     unicos = np.unique(scores)[::-1]
     umbrales = np.concatenate(([np.inf], unicos, [-np.inf]))
     fprs = np.empty(umbrales.size, dtype=np.float64)
     tprs = np.empty(umbrales.size, dtype=np.float64)
 
     for idx, umbral in enumerate(umbrales):
-        pred_pos = scores >= umbral
-        tprs[idx] = np.sum(pred_pos & (y_true == 1)) / n_pos
-        fprs[idx] = np.sum(pred_pos & (y_true == 0)) / n_neg
+        predPos = scores >= umbral
+        tprs[idx] = np.sum(predPos & (yTrue == 1)) / numPos
+        fprs[idx] = np.sum(predPos & (yTrue == 0)) / numNeg
 
-    # Área bajo la curva por regla del trapecio (compatible con NumPy 1.x y 2.x)
+    # Calculamos el area bajo la curva usando la regla del trapecio
     auc = float(np.sum(np.diff(fprs) * 0.5 * (tprs[:-1] + tprs[1:])))
     return {
         "fpr": fprs,
@@ -315,21 +303,21 @@ def calcularCurvaRoc(etiquetas_gt, scores_cdr):
     }
 
 
-def elegirUmbralYouden(etiquetas_gt, scores_cdr):
-    """Elige el umbral de CDR que maximiza el índice de Youden (J = Sensibilidad + Especificidad - 1)."""
-    y_true = np.asarray(etiquetas_gt, dtype=np.int64)
-    scores = np.asarray(scores_cdr, dtype=np.float64)
+'''Elige el umbral de CDR que maximiza el indice de Youden (Sensibilidad + Especificidad - 1).'''
+def elegirUmbralYouden(etiquetasGt, scoresCdr):
+    yTrue = np.asarray(etiquetasGt, dtype=np.int64)
+    scores = np.asarray(scoresCdr, dtype=np.float64)
     validos = ~np.isnan(scores)
-    y_true = y_true[validos]
+    yTrue = yTrue[validos]
     scores = scores[validos]
 
-    n_pos = int(np.sum(y_true == 1))
-    n_neg = int(np.sum(y_true == 0))
-    if n_pos == 0 or n_neg == 0:
+    numPos = int(np.sum(yTrue == 1))
+    numNeg = int(np.sum(yTrue == 0))
+    if numPos == 0 or numNeg == 0:
         return {"umbral_cdr": 0.60, "youden_j": np.nan, "sensibilidad": np.nan, "especificidad": np.nan}
 
-    # Punto medio entre medias de clase para desempatar cortes equivalentes con igual equilibrio
-    punto_medio_clases = 0.5 * (float(np.mean(scores[y_true == 1])) + float(np.mean(scores[y_true == 0])))
+    # Punto medio entre ambas clases para desempatar si varios cortes dan la misma J
+    puntoMedioClases = 0.5 * (float(np.mean(scores[yTrue == 1])) + float(np.mean(scores[yTrue == 0])))
     ordenados = np.unique(scores)
     if ordenados.size == 1:
         candidatos = np.array([float(ordenados[0])], dtype=np.float64)
@@ -339,34 +327,32 @@ def elegirUmbralYouden(etiquetas_gt, scores_cdr):
 
     mejor = None
     for umbral in candidatos:
-        pred_pos = scores >= umbral
-        sens = float(np.sum(pred_pos & (y_true == 1)) / n_pos)
-        esp = float(np.sum((~pred_pos) & (y_true == 0)) / n_neg)
-        j = sens + esp - 1.0
-        # Priorizar: 1) mayor J; 2) mayor equilibrio |sens - esp|; 3) cercanía al punto medio entre medias de clase
-        clave = (round(j, 12), -round(abs(sens - esp), 12), -abs(float(umbral) - punto_medio_clases))
+        predPos = scores >= umbral
+        sens = float(np.sum(predPos & (yTrue == 1)) / numPos)
+        esp = float(np.sum((~predPos) & (yTrue == 0)) / numNeg)
+        valorJ = sens + esp - 1.0
+        # Priorizamos mayor J, luego mayor equilibrio entre clases y por ultimo cercania al punto medio
+        clave = (round(valorJ, 12), -round(abs(sens - esp), 12), -abs(float(umbral) - puntoMedioClases))
         if mejor is None or clave > mejor[0]:
-            mejor = (clave, float(umbral), j, sens, esp)
+            mejor = (clave, float(umbral), valorJ, sens, esp)
 
-    _, umbral_opt, j_opt, sens_opt, esp_opt = mejor
+    _, umbralOpt, jOpt, sensOpt, espOpt = mejor
     return {
-        "umbral_cdr": umbral_opt,
-        "youden_j": float(j_opt),
-        "sensibilidad": float(sens_opt),
-        "especificidad": float(esp_opt),
+        "umbral_cdr": umbralOpt,
+        "youden_j": float(jOpt),
+        "sensibilidad": float(sensOpt),
+        "especificidad": float(espOpt),
     }
 
 
-# --- Evaluación conjunta ---
-
-def evaluarSegmentacion(pred_disco, pred_copa, gt_disco, gt_copa, caja_roi=None, tolerancia_px=5.0):
-    """Evalúa disco, copa y CDR proyectando antes las predicciones de la ROI a la imagen completa."""
-    if caja_roi is not None:
-        pred_disco = mascaraRoiAImagen(pred_disco, caja_roi, gt_disco.shape)
-        pred_copa = mascaraRoiAImagen(pred_copa, caja_roi, gt_copa.shape)
+'''Evalua disco, copa y CDR llevando primero las mascaras de la ROI a la imagen completa.'''
+def evaluarSegmentacion(predDisco, predCopa, gtDisco, gtCopa, cajaRoi=None, toleranciaPx=5.0):
+    if cajaRoi is not None:
+        predDisco = mascaraRoiAImagen(predDisco, cajaRoi, gtDisco.shape)
+        predCopa = mascaraRoiAImagen(predCopa, cajaRoi, gtCopa.shape)
 
     return {
-        "disco": evaluarMascara(pred_disco, gt_disco, tolerancia_px=tolerancia_px),
-        "copa": evaluarMascara(pred_copa, gt_copa, tolerancia_px=tolerancia_px),
-        "cdr": evaluarCdr(pred_disco, pred_copa, gt_disco, gt_copa),
+        "disco": evaluarMascara(predDisco, gtDisco, toleranciaPx=toleranciaPx),
+        "copa": evaluarMascara(predCopa, gtCopa, toleranciaPx=toleranciaPx),
+        "cdr": evaluarCdr(predDisco, predCopa, gtDisco, gtCopa),
     }

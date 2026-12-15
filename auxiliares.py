@@ -4,57 +4,57 @@ import cv2
 import numpy as np
 
 
-# --- Carga de datos, guardado y utilidades ---
+'''Carga la imagen en RGB y las mascaras de referencia del disco y la copa.'''
+def cargarImagenYgt(rutaImagen, carpetaMascaras, espejo=False):
+    imgBgr = cv2.imread(rutaImagen)
+    if imgBgr is None:
+        raise FileNotFoundError(f"No se pudo cargar la imagen: {rutaImagen}")
+    # OpenCV lee en BGR, lo pasamos a RGB para trabajar y visualizar bien
+    imgRgb = cv2.cvtColor(imgBgr, cv2.COLOR_BGR2RGB)
 
-def cargarImagenYgt(ruta_imagen, carpeta_mascaras, espejo=False):
-    """Carga la imagen RGB y las máscaras binarias de referencia (disco y copa)."""
-    img_bgr = cv2.imread(ruta_imagen)
-    if img_bgr is None:
-        raise FileNotFoundError(f"No se pudo cargar la imagen: {ruta_imagen}")
-    img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-
-    # Buscar la máscara Ground Truth (.png) con el mismo nombre base que la imagen
-    nombre_img = os.path.splitext(os.path.basename(ruta_imagen))[0]
-    ruta_gt = os.path.join(carpeta_mascaras, f"{nombre_img}.png")
-    gt = cv2.imread(ruta_gt, cv2.IMREAD_GRAYSCALE)
+    nombreImg = os.path.splitext(os.path.basename(rutaImagen))[0]
+    rutaGt = os.path.join(carpetaMascaras, f"{nombreImg}.png")
+    gt = cv2.imread(rutaGt, cv2.IMREAD_GRAYSCALE)
     if gt is None:
-        raise FileNotFoundError(f"No se pudo cargar la máscara Ground Truth: {ruta_gt}")
+        raise FileNotFoundError(f"No se pudo cargar la mascara Ground Truth: {rutaGt}")
 
-    # En REFUGE: 0 = fondo, 1 = anillo (rim), 2 = copa -> disco = (1 o 2), copa = 2
-    gt_disco = (gt >= 1).astype(np.uint8)
-    gt_copa = (gt == 2).astype(np.uint8)
+    # En REFUGE: 0 es fondo, 1 es anillo (rim) y 2 es copa
+    gtDisco = (gt >= 1).astype(np.uint8)
+    gtCopa = (gt == 2).astype(np.uint8)
 
+    # Si activamos espejo, volteamos horizontalmente imagen y mascaras
     if espejo:
-        img_rgb = cv2.flip(img_rgb, 1)
-        gt_disco = cv2.flip(gt_disco, 1)
-        gt_copa = cv2.flip(gt_copa, 1)
+        imgRgb = cv2.flip(imgRgb, 1)
+        gtDisco = cv2.flip(gtDisco, 1)
+        gtCopa = cv2.flip(gtCopa, 1)
 
-    return nombre_img, img_rgb, gt_disco, gt_copa
+    return nombreImg, imgRgb, gtDisco, gtCopa
 
 
-def guardarEjecucion(figuras, parametros=None, carpeta_base="ejecuciones"):
-    """Guarda las figuras generadas y el resumen params.txt dentro de ejecuciones/<nombre>/."""
+'''Guarda las figuras generadas y un archivo params.txt con los datos de la ejecucion.'''
+def guardarEjecucion(figuras, parametros=None, carpetaBase="ejecuciones"):
     partes = [str(parametros[k]) for k in ("imagen", "metodo_tag") if parametros and k in parametros]
-    carpeta = os.path.join(carpeta_base, "_".join(partes) if partes else "ejecucion")
+    carpeta = os.path.join(carpetaBase, "_".join(partes) if partes else "ejecucion")
     os.makedirs(carpeta, exist_ok=True)
 
-    for nombre_archivo, figura in figuras.items():
+    for nombreArchivo, figura in figuras.items():
         if figura is not None:
-            figura.savefig(os.path.join(carpeta, nombre_archivo), dpi=150, bbox_inches="tight")
+            figura.savefig(os.path.join(carpeta, nombreArchivo), dpi=150, bbox_inches="tight")
 
+    # Guardamos los parametros y resultados en texto plano para poder revisarlos luego
     if parametros:
         with open(os.path.join(carpeta, "params.txt"), "w") as archivo:
             for clave, valor in parametros.items():
                 archivo.write(f"{clave}: {valor}\n")
 
-    print(f"Ejecución guardada en: {carpeta}")
+    print(f"Ejecucion guardada en: {carpeta}")
 
 
-def cargarEtiquetasIndice(ruta_index):
-    """Carga el diccionario {id_imagen: {'label': 0|1, 'label_text': str}} desde index.json."""
-    if not ruta_index or not os.path.exists(ruta_index):
+'''Lee el archivo index.json del dataset y devuelve las etiquetas de cada imagen.'''
+def cargarEtiquetasIndice(rutaIndex):
+    if not rutaIndex or not os.path.exists(rutaIndex):
         return {}
-    with open(ruta_index, encoding="utf-8") as archivo:
+    with open(rutaIndex, encoding="utf-8") as archivo:
         datos = json.load(archivo)
     return {
         clave: valor
@@ -63,560 +63,548 @@ def cargarEtiquetasIndice(ruta_index):
     }
 
 
+'''Redondea un numero devolviendo None si viene vacio o como NaN.'''
 def redondearSeguro(valor, decimales=4):
-    """Redondea un número devolviendo None si es NaN o None."""
     return None if (valor is None or np.isnan(valor)) else round(float(valor), decimales)
 
 
-# --- Corrección de iluminación (canal R, dentro del FOV) ---
+'''Estima y resta el fondo de iluminacion en el canal R usando solo el interior del ojo (FOV).'''
+def corregirIluminacionGaussFov(canalR, sigmaFondo=150, umbralFov=10):
+    # Separamos el interior del ojo del borde negro exterior
+    mascaraFov = canalR > umbralFov
+    fovFloat = mascaraFov.astype(np.float32)
+    rFloat = canalR.astype(np.float32)
 
-def corregirIluminacionGaussFov(canal_r, sigma_fondo=150, umbral_fov=10):
-    """Estima y resta el fondo de iluminación en el canal R sin contaminarse con el borde negro exterior."""
-    # Separar el interior del ojo (FOV) del fondo negro exterior
-    mascara_fov = canal_r > umbral_fov
-    fov_float = mascara_fov.astype(np.float32)
-    r_float = canal_r.astype(np.float32)
+    # Dividimos el suavizado de la imagen entre el suavizado de la mascara para evitar halos en el borde
+    numerador = cv2.GaussianBlur(rFloat * fovFloat, (0, 0), sigmaX=sigmaFondo)
+    denominador = cv2.GaussianBlur(fovFloat, (0, 0), sigmaX=sigmaFondo)
 
-    # Convolución normalizada al FOV: al dividir por Gauss(fov), el negro exterior no oscurece el borde
-    numerador = cv2.GaussianBlur(r_float * fov_float, (0, 0), sigmaX=sigma_fondo)
-    denominador = cv2.GaussianBlur(fov_float, (0, 0), sigmaX=sigma_fondo)
-
-    fondo = np.zeros_like(r_float)
+    fondo = np.zeros_like(rFloat)
     validos = denominador > 1e-3
     fondo[validos] = numerador[validos] / denominador[validos]
 
-    # Restar el fondo estimado y centrar alrededor de 128 para seguir en rango uint8 (0..255)
-    r_corregido = np.clip(r_float - fondo + 128.0, 0.0, 255.0)
-    r_corregido[~mascara_fov] = 0.0
+    # Restamos el fondo y centramos en 128 para mantener el rango 0..255
+    rCorregido = np.clip(rFloat - fondo + 128.0, 0.0, 255.0)
+    rCorregido[~mascaraFov] = 0.0
 
-    fondo_vis = np.clip(fondo, 0.0, 255.0)
-    fondo_vis[~mascara_fov] = 0.0
+    fondoVis = np.clip(fondo, 0.0, 255.0)
+    fondoVis[~mascaraFov] = 0.0
 
-    return np.round(r_corregido).astype(np.uint8), np.round(fondo_vis).astype(np.uint8), mascara_fov
-
-
-def localizarDiscoDogFov(canal_gr, mascara_fov, sigma_disco=50, sigma_fondo=150,
-                         margen_fov=60, factor_escala=4):
-    """Localiza el disco mediante Diferencia de Gaussianas (DoG) normalizada al FOV para rechazar mesetas amplias."""
-    alto, ancho = canal_gr.shape[:2]
-    escala = max(1, int(factor_escala))
-    ancho_s = max(16, ancho // escala)
-    alto_s = max(16, alto // escala)
-
-    # Al ser un filtro paso banda de sigma grande (50 y 150 px), calcularlo a escala 1/4 es equivalente y mucho más rápido
-    gr_s = cv2.resize(canal_gr.astype(np.float32), (ancho_s, alto_s), interpolation=cv2.INTER_AREA)
-    fov_s = cv2.resize(mascara_fov.astype(np.uint8), (ancho_s, alto_s), interpolation=cv2.INTER_NEAREST) > 0
-    fov_f = fov_s.astype(np.float32)
-
-    s1 = float(sigma_disco) / escala
-    s2 = float(sigma_fondo) / escala
-    peso_1 = np.maximum(cv2.GaussianBlur(fov_f, (0, 0), sigmaX=s1), 1e-6)
-    peso_2 = np.maximum(cv2.GaussianBlur(fov_f, (0, 0), sigmaX=s2), 1e-6)
-
-    # Gauss(s1) retiene el disco compacto; Gauss(s2) captura mesetas amplias de iluminación -> su resta anula mesetas
-    g_disco = cv2.GaussianBlur(gr_s * fov_f, (0, 0), sigmaX=s1) / peso_1
-    g_meseta = cv2.GaussianBlur(gr_s * fov_f, (0, 0), sigmaX=s2) / peso_2
-    dog_s = g_disco - g_meseta
-
-    # Erosionar el FOV para ignorar posibles reflejos pegados al borde circular exterior
-    tam_margen = max(1, int(round(margen_fov / escala)))
-    kernel_margen = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * tam_margen + 1, 2 * tam_margen + 1))
-    fov_interior = cv2.erode(fov_s.astype(np.uint8), kernel_margen) > 0
-    mascara_busqueda = fov_interior if np.any(fov_interior) else fov_s
-
-    mapa_busqueda = np.where(mascara_busqueda, dog_s, -1e9).astype(np.float32)
-    _, _, _, (cx_s, cy_s) = cv2.minMaxLoc(mapa_busqueda)
-    cx = int(np.clip(round((cx_s + 0.5) * escala), 0, ancho - 1))
-    cy = int(np.clip(round((cy_s + 0.5) * escala), 0, alto - 1))
-
-    # Mapa positivo reescalado al tamaño original para visualizar claramente el pico del disco sin mesetas
-    mapa_vis_s = np.where(fov_s, np.maximum(dog_s, 0.0), 0.0).astype(np.float32)
-    mapa_vis = cv2.resize(mapa_vis_s, (ancho, alto), interpolation=cv2.INTER_LINEAR)
-    mapa_vis[~mascara_fov] = 0.0
-    return (cx, cy), mapa_vis
+    return np.round(rCorregido).astype(np.uint8), np.round(fondoVis).astype(np.uint8), mascaraFov
 
 
-# --- Umbralización Otsu y limpieza morfológica ---
+'''Localiza el disco optico mediante Diferencia de Gaussianas (DoG) dentro del FOV.'''
+def localizarDiscoDogFov(canalGr, mascaraFov, sigmaDisco=50, sigmaFondo=150,
+                         margenFov=60, factorEscala=4):
+    alto, ancho = canalGr.shape[:2]
+    escala = max(1, int(factorEscala))
+    anchoReducido = max(16, ancho // escala)
+    altoReducido = max(16, alto // escala)
 
-def calcularUmbralOtsu(imagen, mascara_valida):
-    """Calcula el umbral automático de Otsu usando solo los píxeles marcados en mascara_valida."""
-    pixeles = imagen[mascara_valida]
+    # Reducimos la imagen a 1/4 para acelerar el filtrado con sigmas grandes
+    grReducido = cv2.resize(canalGr.astype(np.float32), (anchoReducido, altoReducido), interpolation=cv2.INTER_AREA)
+    fovReducido = cv2.resize(mascaraFov.astype(np.uint8), (anchoReducido, altoReducido), interpolation=cv2.INTER_NEAREST) > 0
+    fovFloat = fovReducido.astype(np.float32)
+
+    sigma1 = float(sigmaDisco) / escala
+    sigma2 = float(sigmaFondo) / escala
+    peso1 = np.maximum(cv2.GaussianBlur(fovFloat, (0, 0), sigmaX=sigma1), 1e-6)
+    peso2 = np.maximum(cv2.GaussianBlur(fovFloat, (0, 0), sigmaX=sigma2), 1e-6)
+
+    # Restamos el desenfoque ancho (mesetas de luz) al desenfoque del disco para quedarnos solo con el disco
+    gaussDisco = cv2.GaussianBlur(grReducido * fovFloat, (0, 0), sigmaX=sigma1) / peso1
+    gaussMeseta = cv2.GaussianBlur(grReducido * fovFloat, (0, 0), sigmaX=sigma2) / peso2
+    mapaDog = gaussDisco - gaussMeseta
+
+    # Encogemos el FOV para ignorar reflejos pegados al borde circular del ojo
+    tamMargen = max(1, int(round(margenFov / escala)))
+    kernelMargen = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * tamMargen + 1, 2 * tamMargen + 1))
+    fovInterior = cv2.erode(fovReducido.astype(np.uint8), kernelMargen) > 0
+    mascaraBusqueda = fovInterior if np.any(fovInterior) else fovReducido
+
+    # Buscamos el pico maximo y devolvemos sus coordenadas a la resolucion original
+    mapaBusqueda = np.where(mascaraBusqueda, mapaDog, -1e9).astype(np.float32)
+    _, _, _, (cxRed, cyRed) = cv2.minMaxLoc(mapaBusqueda)
+    cx = int(np.clip(round((cxRed + 0.5) * escala), 0, ancho - 1))
+    cy = int(np.clip(round((cyRed + 0.5) * escala), 0, alto - 1))
+
+    # Reescalamos la parte positiva del mapa DoG para poder mostrarlo en las graficas
+    mapaVisRed = np.where(fovReducido, np.maximum(mapaDog, 0.0), 0.0).astype(np.float32)
+    mapaVis = cv2.resize(mapaVisRed, (ancho, alto), interpolation=cv2.INTER_LINEAR)
+    mapaVis[~mascaraFov] = 0.0
+    return (cx, cy), mapaVis
+
+
+'''Calcula el umbral automatico de Otsu usando unicamente los pixeles marcados en la mascara.'''
+def calcularUmbralOtsu(imagen, mascaraValida):
+    pixeles = imagen[mascaraValida]
     datos = pixeles.reshape(-1, 1) if pixeles.size > 0 else imagen
     umbral, _ = cv2.threshold(datos, 0, 1, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     return float(umbral)
 
 
-def limpiarBordes(mascara_bin, centro_roi=None):
-    """Elimina manchas pegadas a los bordes de la ROI, protegiendo siempre la región del centro."""
-    num_regiones, etiquetas = cv2.connectedComponents(mascara_bin)
-    if num_regiones <= 1:
-        return mascara_bin
+'''Elimina regiones pegadas a los bordes de la ROI sin borrar la region que contiene al centro.'''
+def limpiarBordes(mascaraBin, centroRoi=None):
+    numRegiones, etiquetas = cv2.connectedComponents(mascaraBin)
+    if numRegiones <= 1:
+        return mascaraBin
 
-    # Buscar qué región contiene al centro de la ROI (o la más cercana si justo ahí hay un hueco)
-    etiqueta_protegida = 0
-    if centro_roi is not None:
-        rx, ry = int(centro_roi[0]), int(centro_roi[1])
+    # Identificamos la region del centro (o la mas cercana si justo en el centro hay un hueco)
+    etiquetaProtegida = 0
+    if centroRoi is not None:
+        rx, ry = int(centroRoi[0]), int(centroRoi[1])
         if 0 <= ry < etiquetas.shape[0] and 0 <= rx < etiquetas.shape[1]:
-            etiqueta_protegida = int(etiquetas[ry, rx])
-        if etiqueta_protegida == 0:
+            etiquetaProtegida = int(etiquetas[ry, rx])
+        if etiquetaProtegida == 0:
             filas, cols = np.nonzero(etiquetas)
             if cols.size > 0:
-                mas_cercano = int(np.argmin((cols - rx) ** 2 + (filas - ry) ** 2))
-                etiqueta_protegida = int(etiquetas[filas[mas_cercano], cols[mas_cercano]])
+                masCercano = int(np.argmin((cols - rx) ** 2 + (filas - ry) ** 2))
+                etiquetaProtegida = int(etiquetas[filas[masCercano], cols[masCercano]])
 
-    # Recoger las etiquetas de todas las regiones que tocan alguno de los 4 bordes de la ROI
-    en_borde = np.unique(np.concatenate([
+    # Recogemos las etiquetas que tocan cualquiera de los cuatro lados de la ROI
+    enBorde = np.unique(np.concatenate([
         etiquetas[0, :], etiquetas[-1, :], etiquetas[:, 0], etiquetas[:, -1],
     ]))
 
-    limpia = mascara_bin.copy()
-    for etiqueta in en_borde:
-        if etiqueta != 0 and etiqueta != etiqueta_protegida:
+    limpia = mascaraBin.copy()
+    for etiqueta in enBorde:
+        if etiqueta != 0 and etiqueta != etiquetaProtegida:
             limpia[etiquetas == etiqueta] = 0
 
-    return limpia if np.any(limpia) else mascara_bin
+    return limpia if np.any(limpia) else mascaraBin
 
 
-def componentePrincipal(mascara_bin):
-    """Conserva únicamente la región blanca conectada de mayor área y borra islotes pequeños."""
-    num_regiones, etiquetas, estadisticas, _ = cv2.connectedComponentsWithStats(mascara_bin)
-    if num_regiones <= 2:
-        return mascara_bin
+'''Conserva unicamente la region blanca de mayor area y elimina islotes sueltos.'''
+def componentePrincipal(mascaraBin):
+    numRegiones, etiquetas, estadisticas, _ = cv2.connectedComponentsWithStats(mascaraBin)
+    if numRegiones <= 2:
+        return mascaraBin
 
-    # La etiqueta 0 es el fondo negro; buscamos la de mayor área a partir de la etiqueta 1
+    # La etiqueta 0 corresponde al fondo, asi que miramos desde la 1 en adelante
     areas = estadisticas[1:, cv2.CC_STAT_AREA]
-    etiqueta_mayor = 1 + int(np.argmax(areas))
-    return (etiquetas == etiqueta_mayor).astype(np.uint8)
+    etiquetaMayor = 1 + int(np.argmax(areas))
+    return (etiquetas == etiquetaMayor).astype(np.uint8)
 
 
-def envolventeConvexaMascara(mascara_bin, mascara_limite=None):
-    """Calcula la envolvente convexa (Convex Hull) de una máscara binaria para rellenar mordiscos de venas."""
-    filas, cols = np.nonzero(mascara_bin)
+'''Calcula la envolvente convexa (Convex Hull) de una mascara para rellenar muescas de vasos.'''
+def envolventeConvexaMascara(mascaraBin, mascaraLimite=None):
+    filas, cols = np.nonzero(mascaraBin)
     if cols.size < 3:
-        return mascara_bin.copy()
+        return mascaraBin.copy()
 
-    # Hallar el polígono convexo mínimo que encierra todos los píxeles blancos y rellenarlo
+    # Calculamos el poligono convexo minimo que rodea los pixeles blancos y lo rellenamos
     puntos = np.column_stack([cols, filas]).astype(np.int32)
     poligono = cv2.convexHull(puntos)
-    envolvente = np.zeros_like(mascara_bin, dtype=np.uint8)
+    envolvente = np.zeros_like(mascaraBin, dtype=np.uint8)
     cv2.fillConvexPoly(envolvente, poligono, 1)
 
-    # Si se pasa una máscara límite (el disco), recortar para que la copa nunca se salga del disco
-    if mascara_limite is not None:
-        envolvente = (envolvente & (mascara_limite > 0).astype(np.uint8)).astype(np.uint8)
+    # Recortamos con la mascara limite (el disco) para que la copa no se salga nunca
+    if mascaraLimite is not None:
+        envolvente = (envolvente & (mascaraLimite > 0).astype(np.uint8)).astype(np.uint8)
     return envolvente
 
 
-# --- Preprocesado anti-sesgo para la copa ---
-
-def seleccionarCanalCopa(roi_g, roi_b, canal_copa="GB"):
-    """Devuelve el canal de intensidad para la copa: 'G', 'B' o la media 'GB'."""
-    modo = canal_copa.upper()
+'''Devuelve el canal elegido para segmentar la copa: verde (G), azul (B) o su media (GB).'''
+def seleccionarCanalCopa(roiG, roiB, canalCopa="GB"):
+    modo = canalCopa.upper()
     if modo == "G":
-        return roi_g.copy()
+        return roiG.copy()
     if modo == "B":
-        return roi_b.copy()
+        return roiB.copy()
     if modo == "GB":
-        return np.round((roi_g.astype(np.float32) + roi_b.astype(np.float32)) * 0.5).astype(np.uint8)
-    raise ValueError(f"CANAL_COPA no válido: {canal_copa!r}. Usa 'G', 'B' o 'GB'.")
+        return np.round((roiG.astype(np.float32) + roiB.astype(np.float32)) * 0.5).astype(np.uint8)
+    raise ValueError(f"CANAL_COPA no valido: {canalCopa!r}. Usa 'G', 'B' o 'GB'.")
 
 
-def borrarVasosGrises(canal_gris, tam_cierre_vasos=25):
-    """Aplica cierre morfológico en escala de grises para rellenar venas oscuras antes de Otsu."""
-    if tam_cierre_vasos is None or tam_cierre_vasos <= 0:
-        return canal_gris.copy()
-    kernel_vasos = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tam_cierre_vasos, tam_cierre_vasos))
-    return cv2.morphologyEx(canal_gris, cv2.MORPH_CLOSE, kernel_vasos)
+'''Aplica un cierre morfologico en escala de grises para rellenar las venas oscuras.'''
+def borrarVasosGrises(canalGris, tamCierreVasos=25):
+    if tamCierreVasos is None or tamCierreVasos <= 0:
+        return canalGris.copy()
+    kernelVasos = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tamCierreVasos, tamCierreVasos))
+    return cv2.morphologyEx(canalGris, cv2.MORPH_CLOSE, kernelVasos)
 
 
-def quitarRampaEnMascara(canal_gris, mascara_disco):
-    """Ajusta un plano inclinado dentro del disco y lo resta para igualar el brillo izquierda-derecha."""
-    dentro = mascara_disco > 0
+'''Ajusta un plano inclinado de brillo dentro del disco y lo resta para equilibrar ambos lados.'''
+def quitarRampaEnMascara(canalGris, mascaraDisco):
+    dentro = mascaraDisco > 0
     filas, cols = np.nonzero(dentro)
-    plano_en_disco = np.full(canal_gris.shape, np.nan, dtype=np.float32)
+    planoEnDisco = np.full(canalGris.shape, np.nan, dtype=np.float32)
 
     if cols.size < 10:
-        return canal_gris * mascara_disco, plano_en_disco, (0.0, 0.0, 0.0)
+        return canalGris * mascaraDisco, planoEnDisco, (0.0, 0.0, 0.0)
 
-    # Ajustar plano a*(x - xc) + b*(y - yc) + c por mínimos cuadrados sobre los píxeles del disco
+    # Ajustamos un plano a*(x - xc) + b*(y - yc) + c por minimos cuadrados dentro del disco
     xc, yc = float(cols.mean()), float(filas.mean())
     matriz = np.column_stack([cols - xc, filas - yc, np.ones_like(cols, dtype=np.float32)])
-    intensidades = canal_gris[dentro].astype(np.float32)
+    intensidades = canalGris[dentro].astype(np.float32)
     coef, _, _, _ = np.linalg.lstsq(matriz, intensidades, rcond=None)
-    pendiente_x, pendiente_y, nivel_base = float(coef[0]), float(coef[1]), float(coef[2])
+    pendienteX, pendienteY, nivelBase = float(coef[0]), float(coef[1]), float(coef[2])
 
-    # Evaluar el plano en toda la ROI y guardar su valor dentro del disco para poder visualizarlo
-    malla_y, malla_x = np.mgrid[0:canal_gris.shape[0], 0:canal_gris.shape[1]]
-    plano_inclinado = pendiente_x * (malla_x - xc) + pendiente_y * (malla_y - yc)
-    plano_en_disco[dentro] = (plano_inclinado + nivel_base)[dentro]
+    mallaY, mallaX = np.mgrid[0:canalGris.shape[0], 0:canalGris.shape[1]]
+    planoInclinado = pendienteX * (mallaX - xc) + pendienteY * (mallaY - yc)
+    planoEnDisco[dentro] = (planoInclinado + nivelBase)[dentro]
 
-    # Restar solo la inclinación y reescalar el interior del disco a 0..255 para Otsu
-    corregida = canal_gris.astype(np.float32) - plano_inclinado
-    min_val = float(corregida[dentro].min())
-    max_val = float(corregida[dentro].max())
-    if max_val - min_val < 1e-3:
-        return canal_gris * mascara_disco, plano_en_disco, (pendiente_x, pendiente_y, nivel_base)
+    # Restamos solo la pendiente y reescalamos el interior del disco al rango 0..255
+    corregida = canalGris.astype(np.float32) - planoInclinado
+    minVal = float(corregida[dentro].min())
+    maxVal = float(corregida[dentro].max())
+    if maxVal - minVal < 1e-3:
+        return canalGris * mascaraDisco, planoEnDisco, (pendienteX, pendienteY, nivelBase)
 
-    salida = np.zeros_like(canal_gris, dtype=np.uint8)
+    salida = np.zeros_like(canalGris, dtype=np.uint8)
     salida[dentro] = np.clip(
-        np.round((corregida[dentro] - min_val) / (max_val - min_val) * 255.0),
+        np.round((corregida[dentro] - minVal) / (maxVal - minVal) * 255.0),
         0, 255,
     ).astype(np.uint8)
-    return salida, plano_en_disco, (pendiente_x, pendiente_y, nivel_base)
+    return salida, planoEnDisco, (pendienteX, pendienteY, nivelBase)
 
 
-def preprocesarCanalCopa(roi_g, roi_b, mascara_disco, canal_copa="GB",
-                         tam_cierre_vasos=25, quitar_rampa=True):
-    """Prepara el canal de la copa (selección de canal, borrado de venas y sustracción de rampa)."""
-    canal_base = seleccionarCanalCopa(roi_g, roi_b, canal_copa=canal_copa)
-    canal_base_disco = canal_base * mascara_disco
+'''Ejecuta el preprocesado de la copa: seleccion de canal, borrado de vasos y eliminacion de rampa.'''
+def preprocesarCanalCopa(roiG, roiB, mascaraDisco, canalCopa="GB",
+                         tamCierreVasos=25, quitarRampa=True):
+    canalBase = seleccionarCanalCopa(roiG, roiB, canalCopa=canalCopa)
+    canalBaseDisco = canalBase * mascaraDisco
 
-    sin_vasos = borrarVasosGrises(canal_base, tam_cierre_vasos=tam_cierre_vasos)
-    sin_vasos_disco = sin_vasos * mascara_disco
+    sinVasos = borrarVasosGrises(canalBase, tamCierreVasos=tamCierreVasos)
+    sinVasosDisco = sinVasos * mascaraDisco
 
-    sin_rampa, plano_en_disco, coefs_rampa = quitarRampaEnMascara(sin_vasos, mascara_disco)
-    copa_preparada = sin_rampa if quitar_rampa else sin_vasos_disco
+    sinRampa, planoEnDisco, coefsRampa = quitarRampaEnMascara(sinVasos, mascaraDisco)
+    copaPreparada = sinRampa if quitarRampa else sinVasosDisco
 
     return {
-        "canal_base": canal_base,
-        "canal_base_disco": canal_base_disco,
-        "sin_vasos": sin_vasos,
-        "sin_vasos_disco": sin_vasos_disco,
-        "plano_en_disco": plano_en_disco,
-        "coefs_rampa": coefs_rampa,
-        "copa_preparada": copa_preparada,
+        "canal_base": canalBase,
+        "canal_base_disco": canalBaseDisco,
+        "sin_vasos": sinVasos,
+        "sin_vasos_disco": sinVasosDisco,
+        "plano_en_disco": planoEnDisco,
+        "coefs_rampa": coefsRampa,
+        "copa_preparada": copaPreparada,
     }
 
 
-# --- Bordes binarios y Transformada de Hough para elipses ---
-
-def extraerBordesBinarios(mascara_bin):
-    """Extrae el contorno interior de 1 píxel restando la máscara erosionada a la original."""
-    kernel_3 = np.ones((3, 3), np.uint8)
-    return (mascara_bin - cv2.erode(mascara_bin, kernel_3)).astype(np.uint8)
+'''Extrae el contorno de 1 pixel de una mascara binaria restandole su erosion.'''
+def extraerBordesBinarios(mascaraBin):
+    kernel3 = np.ones((3, 3), np.uint8)
+    return (mascaraBin - cv2.erode(mascaraBin, kernel3)).astype(np.uint8)
 
 
-def bordesGuiaMitadLimpia(bordes_bin, mascara_bin, usar_mitad_derecha=True):
-    """Conserva la mitad del borde que mira al centro del ojo y la refleja para formar una guía simétrica."""
-    _, cols_m = np.nonzero(mascara_bin)
-    if cols_m.size == 0:
-        return bordes_bin.copy(), bordes_bin.copy(), bordes_bin.shape[1] // 2
+'''Selecciona la mitad limpia del contorno orientada al centro del ojo y la refleja en espejo.'''
+def bordesGuiaMitadLimpia(bordesBin, mascaraBin, usarMitadDerecha=True):
+    _, colsMascara = np.nonzero(mascaraBin)
+    if colsMascara.size == 0:
+        return bordesBin.copy(), bordesBin.copy(), bordesBin.shape[1] // 2
 
-    # Cortar verticalmente por el centroide horizontal de la máscara
-    x_corte = int(round(cols_m.mean()))
-    bordes_mitad = bordes_bin.copy()
-    if usar_mitad_derecha:
-        bordes_mitad[:, :x_corte] = 0
+    # Dividimos el contorno verticalmente por el centroide horizontal de la mascara
+    xCorte = int(round(colsMascara.mean()))
+    bordesMitad = bordesBin.copy()
+    if usarMitadDerecha:
+        bordesMitad[:, :xCorte] = 0
     else:
-        bordes_mitad[:, x_corte + 1:] = 0
+        bordesMitad[:, xCorte + 1:] = 0
 
-    # Reflejar la mitad limpia respecto a la recta vertical x = x_corte
-    bordes_guia = bordes_mitad.copy()
-    filas_mitad, cols_mitad = np.nonzero(bordes_mitad)
-    cols_reflejadas = 2 * x_corte - cols_mitad
-    dentro_imagen = (cols_reflejadas >= 0) & (cols_reflejadas < bordes_bin.shape[1])
-    bordes_guia[filas_mitad[dentro_imagen], cols_reflejadas[dentro_imagen]] = 1
+    # Reflejamos los pixeles de esa mitad respecto al eje vertical x = xCorte
+    bordesGuia = bordesMitad.copy()
+    filasMitad, colsMitad = np.nonzero(bordesMitad)
+    colsReflejadas = 2 * xCorte - colsMitad
+    dentroImagen = (colsReflejadas >= 0) & (colsReflejadas < bordesBin.shape[1])
+    bordesGuia[filasMitad[dentroImagen], colsReflejadas[dentroImagen]] = 1
 
-    return bordes_mitad, bordes_guia, x_corte
+    return bordesMitad, bordesGuia, xCorte
 
 
-def houghElipse(bordes_bin, escala=0.15, ratio_min=0.6, paso_b=1.5):
-    """Ajusta la mejor elipse a unos bordes binarios mediante Hough (Xie & Ji, 2002)."""
-    filas, cols = np.nonzero(bordes_bin)
+'''Ajusta una elipse a unos bordes binarios mediante la Transformada de Hough (Xie y Ji).'''
+def houghElipse(bordesBin, escala=0.15, ratioMin=0.6, pasoB=1.5):
+    filas, cols = np.nonzero(bordesBin)
     if cols.size < 10:
         return None
 
-    # Reducir resolución y muestrear hasta 120 puntos para que el coste sea bajo
+    # Reducimos resolucion y limitamos a 120 puntos para que el calculo sea rapido
     puntos = np.unique(np.column_stack((np.round(cols * escala), np.round(filas * escala))), axis=0)
     if len(puntos) > 120:
         puntos = puntos[np.linspace(0, len(puntos) - 1, 120, dtype=int)]
 
-    # Acotar la longitud del eje mayor (2a) según el tamaño aproximado del contorno
-    tam_max = max(puntos[:, 0].max() - puntos[:, 0].min(), puntos[:, 1].max() - puntos[:, 1].min())
-    eje_min, eje_max = max(6.0, tam_max * 0.55), tam_max * 1.15
+    # Acotamos el tamaño permitido del eje mayor segun el tamaño del contorno
+    tamMax = max(puntos[:, 0].max() - puntos[:, 0].min(), puntos[:, 1].max() - puntos[:, 1].min())
+    ejeMin, ejeMax = max(6.0, tamMax * 0.55), tamMax * 1.15
 
     px, py = puntos[:, 0], puntos[:, 1]
-    num_puntos = len(puntos)
-    mejor_votos = -1
-    mejor_elipse = None
+    numPuntos = len(puntos)
+    mejorVotos = -1
+    mejorElipse = None
 
-    # Probar pares de puntos (i, j) como extremos candidatos del eje mayor de la elipse
-    for i in range(num_puntos - 1):
+    # Probamos pares de puntos como extremos candidatos del eje mayor
+    for i in range(numPuntos - 1):
         distancias = np.hypot(px[i + 1:] - px[i], py[i + 1:] - py[i])
 
-        for desplaz in np.where((distancias >= eje_min) & (distancias <= eje_max))[0]:
+        for desplaz in np.where((distancias >= ejeMin) & (distancias <= ejeMax))[0]:
             j = i + 1 + desplaz
-            semieje_a = 0.5 * distancias[desplaz]
+            semiejeA = 0.5 * distancias[desplaz]
             x0, y0 = 0.5 * (px[i] + px[j]), 0.5 * (py[i] + py[j])
             angulo = np.arctan2(py[j] - py[i], px[j] - px[i])
-            cos_a, sen_a = np.cos(angulo), np.sin(angulo)
+            cosA, senA = np.cos(angulo), np.sin(angulo)
 
-            # Girar todos los puntos de borde al sistema de ejes de la elipse candidata
+            # Llevamos todos los puntos al sistema de coordenadas rotado de la elipse candidata
             rx, ry = px - x0, py - y0
-            coord_u = rx * cos_a + ry * sen_a
-            coord_v = -rx * sen_a + ry * cos_a
+            coordU = rx * cosA + ry * senA
+            coordV = -rx * senA + ry * cosA
 
-            # Despejar el semieje menor b que haría pasar la elipse por cada punto de borde
-            u2_entre_a2 = (coord_u * coord_u) / (semieje_a * semieje_a)
-            validos = u2_entre_a2 < 0.99
+            # Despejamos el semieje menor b que hace pasar la elipse por cada punto de borde
+            u2EntreA2 = (coordU * coordU) / (semiejeA * semiejeA)
+            validos = u2EntreA2 < 0.99
             if not np.any(validos):
                 continue
 
-            valores_b = np.sqrt((coord_v[validos] ** 2) / (1.0 - u2_entre_a2[validos]))
-            b_validos = valores_b[(valores_b >= ratio_min * semieje_a) & (valores_b <= semieje_a * 1.05)]
-            if b_validos.size == 0:
+            valoresB = np.sqrt((coordV[validos] ** 2) / (1.0 - u2EntreA2[validos]))
+            bValidos = valoresB[(valoresB >= ratioMin * semiejeA) & (valoresB <= semiejeA * 1.05)]
+            if bValidos.size == 0:
                 continue
 
-            # Acumulador 1D: buscar qué valor de b recibe más votos de los puntos de borde
-            votos_por_b = np.bincount(np.floor(b_validos / paso_b).astype(np.int32))
-            indice_mejor = int(np.argmax(votos_por_b))
-            votos = int(votos_por_b[indice_mejor])
+            # Votacion 1D para elegir el semieje menor b con mas apoyo
+            votosPorB = np.bincount(np.floor(bValidos / pasoB).astype(np.int32))
+            indiceMejor = int(np.argmax(votosPorB))
+            votos = int(votosPorB[indiceMejor])
 
-            if votos > mejor_votos:
-                mejor_votos = votos
-                b_estimado = (indice_mejor + 0.5) * paso_b
-                mejor_elipse = (
+            if votos > mejorVotos:
+                mejorVotos = votos
+                bEstimado = (indiceMejor + 0.5) * pasoB
+                mejorElipse = (
                     x0 / escala, y0 / escala,
-                    semieje_a / escala, b_estimado / escala,
+                    semiejeA / escala, bEstimado / escala,
                     float(np.degrees(angulo)), votos,
                 )
 
-    return mejor_elipse
+    return mejorElipse
 
 
-def houghElipsePonderadaCentro(bordes_bin, centro_ref, radio_ref, sigma_rel=0.25,
-                               escala=0.15, ratio_min=0.6, paso_b=1.5):
-    """Igual que houghElipse, pero pondera los votos según la cercanía del centro a centro_ref."""
-    filas, cols = np.nonzero(bordes_bin)
+'''Variante de Hough para elipses que premia centros cercanos a un centro de referencia.'''
+def houghElipsePonderadaCentro(bordesBin, centroRef, radioRef, sigmaRel=0.25,
+                               escala=0.15, ratioMin=0.6, pasoB=1.5):
+    filas, cols = np.nonzero(bordesBin)
     if cols.size < 10:
         return None
 
-    # Reducir resolución y muestrear hasta 120 puntos para mantener el mismo coste que houghElipse
     puntos = np.unique(np.column_stack((np.round(cols * escala), np.round(filas * escala))), axis=0)
     if len(puntos) > 120:
         puntos = puntos[np.linspace(0, len(puntos) - 1, 120, dtype=int)]
 
-    tam_max = max(puntos[:, 0].max() - puntos[:, 0].min(), puntos[:, 1].max() - puntos[:, 1].min())
-    eje_min, eje_max = max(6.0, tam_max * 0.55), tam_max * 1.15
+    tamMax = max(puntos[:, 0].max() - puntos[:, 0].min(), puntos[:, 1].max() - puntos[:, 1].min())
+    ejeMin, ejeMax = max(6.0, tamMax * 0.55), tamMax * 1.15
 
     px, py = puntos[:, 0], puntos[:, 1]
-    num_puntos = len(puntos)
-    cx_ref_esc, cy_ref_esc = centro_ref[0] * escala, centro_ref[1] * escala
-    radio_ref_esc = max(1.0, radio_ref * escala)
+    numPuntos = len(puntos)
+    cxRefEsc, cyRefEsc = centroRef[0] * escala, centroRef[1] * escala
+    radioRefEsc = max(1.0, radioRef * escala)
 
-    mejor_puntuacion = -1.0
-    mejor_elipse = None
+    mejorPuntuacion = -1.0
+    mejorElipse = None
 
-    for i in range(num_puntos - 1):
+    for i in range(numPuntos - 1):
         distancias = np.hypot(px[i + 1:] - px[i], py[i + 1:] - py[i])
 
-        for desplaz in np.where((distancias >= eje_min) & (distancias <= eje_max))[0]:
+        for desplaz in np.where((distancias >= ejeMin) & (distancias <= ejeMax))[0]:
             j = i + 1 + desplaz
-            semieje_a = 0.5 * distancias[desplaz]
+            semiejeA = 0.5 * distancias[desplaz]
             x0, y0 = 0.5 * (px[i] + px[j]), 0.5 * (py[i] + py[j])
             angulo = np.arctan2(py[j] - py[i], px[j] - px[i])
-            cos_a, sen_a = np.cos(angulo), np.sin(angulo)
+            cosA, senA = np.cos(angulo), np.sin(angulo)
 
             rx, ry = px - x0, py - y0
-            coord_u = rx * cos_a + ry * sen_a
-            coord_v = -rx * sen_a + ry * cos_a
+            coordU = rx * cosA + ry * senA
+            coordV = -rx * senA + ry * cosA
 
-            u2_entre_a2 = (coord_u * coord_u) / (semieje_a * semieje_a)
-            validos = u2_entre_a2 < 0.99
+            u2EntreA2 = (coordU * coordU) / (semiejeA * semiejeA)
+            validos = u2EntreA2 < 0.99
             if not np.any(validos):
                 continue
 
-            valores_b = np.sqrt((coord_v[validos] ** 2) / (1.0 - u2_entre_a2[validos]))
-            b_validos = valores_b[(valores_b >= ratio_min * semieje_a) & (valores_b <= semieje_a * 1.05)]
-            if b_validos.size == 0:
+            valoresB = np.sqrt((coordV[validos] ** 2) / (1.0 - u2EntreA2[validos]))
+            bValidos = valoresB[(valoresB >= ratioMin * semiejeA) & (valoresB <= semiejeA * 1.05)]
+            if bValidos.size == 0:
                 continue
 
-            votos_por_b = np.bincount(np.floor(b_validos / paso_b).astype(np.int32))
-            indice_mejor = int(np.argmax(votos_por_b))
-            votos = int(votos_por_b[indice_mejor])
+            votosPorB = np.bincount(np.floor(bValidos / pasoB).astype(np.int32))
+            indiceMejor = int(np.argmax(votosPorB))
+            votos = int(votosPorB[indiceMejor])
 
-            # Penalizar suavemente las elipses cuyo centro se aleje del centro del disco
-            dist_rel = np.hypot(x0 - cx_ref_esc, y0 - cy_ref_esc) / radio_ref_esc
-            peso_centro = float(np.exp(-0.5 * (dist_rel / sigma_rel) ** 2))
-            puntuacion = votos * peso_centro
+            # Multiplicamos los votos por un peso gaussiano que baja si el centro se aleja del disco
+            distRel = np.hypot(x0 - cxRefEsc, y0 - cyRefEsc) / radioRefEsc
+            pesoCentro = float(np.exp(-0.5 * (distRel / sigmaRel) ** 2))
+            puntuacion = votos * pesoCentro
 
-            if puntuacion > mejor_puntuacion:
-                mejor_puntuacion = puntuacion
-                b_estimado = (indice_mejor + 0.5) * paso_b
-                mejor_elipse = (
+            if puntuacion > mejorPuntuacion:
+                mejorPuntuacion = puntuacion
+                bEstimado = (indiceMejor + 0.5) * pasoB
+                mejorElipse = (
                     x0 / escala, y0 / escala,
-                    semieje_a / escala, b_estimado / escala,
+                    semiejeA / escala, bEstimado / escala,
                     float(np.degrees(angulo)), votos,
                 )
 
-    return mejor_elipse
+    return mejorElipse
 
 
+'''Dibuja una elipse en formato (xc, yc, a, b, angulo, votos) sobre la imagen indicada.'''
 def dibujarElipse(imagen, elipse, color, grosor=-1):
-    """Dibuja una elipse (xc, yc, a, b, angulo, votos) sobre la imagen indicada."""
     if elipse is None:
         return
-    xc, yc, semieje_a, semieje_b, angulo, _ = elipse
+    xc, yc, semiejeA, semiejeB, angulo, _ = elipse
     centro = (int(round(xc)), int(round(yc)))
-    ejes = (max(1, int(round(semieje_a))), max(1, int(round(semieje_b))))
+    ejes = (max(1, int(round(semiejeA))), max(1, int(round(semiejeB))))
     cv2.ellipse(imagen, centro, ejes, angulo, 0, 360, color, grosor)
 
 
-# --- Detección de copa por perfiles radiales RGB en la mitad limpia (Variante 2) ---
-
-def cierre1D(perfil, tam_kernel=11):
-    """Aplica un cierre morfológico 1D sobre un perfil para rellenar valles estrechos causados por venas."""
-    if tam_kernel is None or tam_kernel <= 1:
+'''Aplica un cierre morfologico 1D a un perfil radial para rellenar caidas estrechas de venas.'''
+def cierre1D(perfil, tamKernel=11):
+    if tamKernel is None or tamKernel <= 1:
         return perfil.astype(np.float32).copy()
     columna = perfil.reshape(-1, 1).astype(np.float32)
-    kernel = np.ones((tam_kernel, 1), np.uint8)
+    kernel = np.ones((tamKernel, 1), np.uint8)
     return cv2.morphologyEx(columna, cv2.MORPH_CLOSE, kernel).ravel()
 
 
-def muestrearPerfilesRadiales(roi_rgb, mascara_disco, elipse_disco, usar_mitad_derecha=True,
-                              num_radios=9, angulo_max=80, num_muestras=80):
-    """Muestrea los perfiles RGB desde el centro del disco hasta su borde en varios radios de la mitad limpia."""
-    xc, yc, semieje_a, semieje_b, _, _ = elipse_disco
-    alto, ancho = roi_rgb.shape[:2]
+'''Muestrea perfiles de color RGB desde el centro del disco hasta su borde en la mitad limpia.'''
+def muestrearPerfilesRadiales(roiRgb, mascaraDisco, elipseDisco, usarMitadDerecha=True,
+                              numRadios=9, anguloMax=80, numMuestras=80):
+    xc, yc, semiejeA, semiejeB, _, _ = elipseDisco
+    alto, ancho = roiRgb.shape[:2]
 
-    # Orientar el abanico de radios hacia el centro del ojo (evitando +-90 donde salen las arcadas vasculares)
-    if usar_mitad_derecha:
-        angulos_grados = np.linspace(-angulo_max, angulo_max, num_radios)
+    # Lanzamos los radios hacia el lado que mira al centro del ojo evitando los +-90 grados
+    if usarMitadDerecha:
+        angulosGrados = np.linspace(-anguloMax, anguloMax, numRadios)
     else:
-        angulos_grados = np.linspace(180 - angulo_max, 180 + angulo_max, num_radios)
+        angulosGrados = np.linspace(180 - anguloMax, 180 + anguloMax, numRadios)
 
-    r_norm = np.linspace(0.0, 1.0, num_muestras, dtype=np.float32)
-    longitud_busqueda = int(max(semieje_a, semieje_b) * 1.4) + 2
-    pasos = np.arange(0, longitud_busqueda)
+    rNorm = np.linspace(0.0, 1.0, numMuestras, dtype=np.float32)
+    longitudBusqueda = int(max(semiejeA, semiejeB) * 1.4) + 2
+    pasos = np.arange(0, longitudBusqueda)
 
     perfiles = []
-    for ang_deg in angulos_grados:
-        rad = np.deg2rad(ang_deg)
+    for angDeg in angulosGrados:
+        rad = np.deg2rad(angDeg)
         dx, dy = float(np.cos(rad)), float(np.sin(rad))
 
-        # Avanzar a lo largo del radio para encontrar la distancia exacta hasta el borde del disco
+        # Buscamos hasta donde llega la mascara del disco a lo largo de esta direccion
         px = np.clip(np.round(xc + pasos * dx).astype(int), 0, ancho - 1)
         py = np.clip(np.round(yc + pasos * dy).astype(int), 0, alto - 1)
-        dentro_disco = np.where(mascara_disco[py, px] > 0)[0]
-        if dentro_disco.size < 20:
+        dentroDisco = np.where(mascaraDisco[py, px] > 0)[0]
+        if dentroDisco.size < 20:
             continue
 
-        radio_disco = float(dentro_disco.max())
-        px_muestra = np.clip(np.round(xc + (r_norm * radio_disco) * dx).astype(int), 0, ancho - 1)
-        py_muestra = np.clip(np.round(yc + (r_norm * radio_disco) * dy).astype(int), 0, alto - 1)
+        radioDisco = float(dentroDisco.max())
+        pxMuestra = np.clip(np.round(xc + (rNorm * radioDisco) * dx).astype(int), 0, ancho - 1)
+        pyMuestra = np.clip(np.round(yc + (rNorm * radioDisco) * dy).astype(int), 0, alto - 1)
 
         perfiles.append({
-            "angulo_deg": float(ang_deg),
+            "angulo_deg": float(angDeg),
             "dx": dx,
             "dy": dy,
-            "radio_disco": radio_disco,
-            "r_norm": r_norm,
-            "R": roi_rgb[py_muestra, px_muestra, 0].astype(np.float32),
-            "G": roi_rgb[py_muestra, px_muestra, 1].astype(np.float32),
-            "B": roi_rgb[py_muestra, px_muestra, 2].astype(np.float32),
-            "x_fin": float(xc + radio_disco * dx),
-            "y_fin": float(yc + radio_disco * dy),
+            "radio_disco": radioDisco,
+            "r_norm": rNorm,
+            "R": roiRgb[pyMuestra, pxMuestra, 0].astype(np.float32),
+            "G": roiRgb[pyMuestra, pxMuestra, 1].astype(np.float32),
+            "B": roiRgb[pyMuestra, pxMuestra, 2].astype(np.float32),
+            "x_fin": float(xc + radioDisco * dx),
+            "y_fin": float(yc + radioDisco * dy),
         })
 
     return perfiles
 
 
-def detectarRadioCopaEnPerfil(r_norm, perfil_r, perfil_g, perfil_b, tam_cierre_1d=11,
-                              fraccion_salto=0.30, zona_rim=(0.78, 0.92), zona_copa=(0.0, 0.40)):
-    """Detecta el radio relativo de la copa leyendo el perfil desde la meseta estable del rim hacia el centro."""
-    # Quitar caídas estrechas de venas (cierre 1D) y suavizar con padding de borde (evita caídas en r=0 y r=1)
+'''Encuentra el borde de la copa en un perfil radial leyendo desde el rim hacia el centro.'''
+def detectarRadioCopaEnPerfil(rNorm, perfilR, perfilG, perfilB, tamCierre1d=11,
+                              fraccionSalto=0.30, zonaRim=(0.78, 0.92), zonaCopa=(0.0, 0.40)):
+    # Rellenamos valles de venas con cierre 1D y suavizamos replicando los extremos
     filtro = np.array([1.0, 2.0, 3.0, 2.0, 1.0], dtype=np.float32)
     filtro /= filtro.sum()
-    r_limpio = np.convolve(np.pad(cierre1D(perfil_r, tam_cierre_1d), 2, mode="edge"), filtro, mode="valid")
-    g_limpio = np.convolve(np.pad(cierre1D(perfil_g, tam_cierre_1d), 2, mode="edge"), filtro, mode="valid")
-    b_limpio = np.convolve(np.pad(cierre1D(perfil_b, tam_cierre_1d), 2, mode="edge"), filtro, mode="valid")
+    rLimpio = np.convolve(np.pad(cierre1D(perfilR, tamCierre1d), 2, mode="edge"), filtro, mode="valid")
+    gLimpio = np.convolve(np.pad(cierre1D(perfilG, tamCierre1d), 2, mode="edge"), filtro, mode="valid")
+    bLimpio = np.convolve(np.pad(cierre1D(perfilB, tamCierre1d), 2, mode="edge"), filtro, mode="valid")
 
-    # Combinar G y B: ambos caen fuerte al salir de la copa al rim, mientras R sigue alto
-    gb_limpio = 0.5 * (g_limpio + b_limpio)
+    # Usamos la media de G y B porque caen mucho al pasar de la copa palida al rim anaranjado
+    gbLimpio = 0.5 * (gLimpio + bLimpio)
 
-    # Estimar el nivel estable del rim (antes del borde del disco) y el brillo máximo interior de la copa
-    mascara_rim = (r_norm >= zona_rim[0]) & (r_norm <= zona_rim[1])
-    mascara_copa = (r_norm >= zona_copa[0]) & (r_norm <= zona_copa[1])
-    nivel_rim = float(np.median(gb_limpio[mascara_rim]))
-    nivel_copa = float(np.max(gb_limpio[mascara_copa]))
+    mascaraRim = (rNorm >= zonaRim[0]) & (rNorm <= zonaRim[1])
+    mascaraCopa = (rNorm >= zonaCopa[0]) & (rNorm <= zonaCopa[1])
+    nivelRim = float(np.median(gbLimpio[mascaraRim]))
+    nivelCopa = float(np.max(gbLimpio[mascaraCopa]))
 
-    if nivel_copa - nivel_rim < 1e-4:
-        radio_rel = 0.50
-        umbral = nivel_rim
+    if nivelCopa - nivelRim < 1e-4:
+        radioRel = 0.50
+        umbral = nivelRim
     else:
-        umbral = nivel_rim + fraccion_salto * (nivel_copa - nivel_rim)
-        radio_rel = 0.35
-        # Recorrer desde la zona estable del rim hacia el centro para no confundirse con venas internas
-        for idx in np.where(r_norm <= 0.90)[0][::-1]:
-            if gb_limpio[idx] >= umbral:
-                radio_rel = float(r_norm[idx])
+        umbral = nivelRim + fraccionSalto * (nivelCopa - nivelRim)
+        radioRel = 0.35
+        # Avanzamos desde fuera hacia el centro para no cortarnos antes por una vena interna
+        for idx in np.where(rNorm <= 0.90)[0][::-1]:
+            if gbLimpio[idx] >= umbral:
+                radioRel = float(rNorm[idx])
                 break
 
     return {
-        "radio_rel": radio_rel,
-        "R_limpio": r_limpio,
-        "G_limpio": g_limpio,
-        "B_limpio": b_limpio,
-        "GB_limpio": gb_limpio,
-        "nivel_rim": nivel_rim,
-        "nivel_copa": nivel_copa,
+        "radio_rel": radioRel,
+        "R_limpio": rLimpio,
+        "G_limpio": gLimpio,
+        "B_limpio": bLimpio,
+        "GB_limpio": gbLimpio,
+        "nivel_rim": nivelRim,
+        "nivel_copa": nivelCopa,
         "umbral": umbral,
     }
 
 
-def detectarCopaPerfilesRadiales(roi_rgb, mascara_disco, elipse_disco, usar_mitad_derecha=True,
-                                 num_radios=9, angulo_max=80, tam_cierre_1d=11, fraccion_salto=0.30):
-    """Segmenta la copa centrándola en el disco y estimando su radio mediante perfiles RGB en la mitad limpia."""
-    mascara_copa = np.zeros_like(mascara_disco, dtype=np.uint8)
-    if elipse_disco is None:
+'''Segmenta la copa mediante perfiles radiales RGB y construye su elipse escalando la del disco.'''
+def detectarCopaPerfilesRadiales(roiRgb, mascaraDisco, elipseDisco, usarMitadDerecha=True,
+                                 numRadios=9, anguloMax=80, tamCierre1d=11, fraccionSalto=0.30):
+    mascaraCopa = np.zeros_like(mascaraDisco, dtype=np.uint8)
+    if elipseDisco is None:
         return {
             "elipse_copa": None,
-            "mascara_copa": mascara_copa,
+            "mascara_copa": mascaraCopa,
             "ratio_mediana": np.nan,
             "ratio_media": np.nan,
             "perfiles": [],
-            "lado_radios": "derecha" if usar_mitad_derecha else "izquierda",
+            "lado_radios": "derecha" if usarMitadDerecha else "izquierda",
         }
 
-    xc, yc, semieje_a, semieje_b, angulo_disco, _ = elipse_disco
+    xc, yc, semiejeA, semiejeB, anguloDisco, _ = elipseDisco
     perfiles = muestrearPerfilesRadiales(
-        roi_rgb, mascara_disco, elipse_disco,
-        usar_mitad_derecha=usar_mitad_derecha,
-        num_radios=num_radios,
-        angulo_max=angulo_max,
+        roiRgb, mascaraDisco, elipseDisco,
+        usarMitadDerecha=usarMitadDerecha,
+        numRadios=numRadios,
+        anguloMax=anguloMax,
     )
 
-    # Analizar cada radio por separado y guardar el punto de corte detectado sobre la ROI
-    radios_rel = []
+    # Detectamos el punto de corte en cada uno de los radios muestreados
+    radiosRel = []
     for perfil in perfiles:
         det = detectarRadioCopaEnPerfil(
             perfil["r_norm"], perfil["R"], perfil["G"], perfil["B"],
-            tam_cierre_1d=tam_cierre_1d, fraccion_salto=fraccion_salto,
+            tamCierre1d=tamCierre1d, fraccionSalto=fraccionSalto,
         )
         perfil.update(det)
-        dist_copa = perfil["radio_rel"] * perfil["radio_disco"]
-        perfil["x_copa"] = float(xc + dist_copa * perfil["dx"])
-        perfil["y_copa"] = float(yc + dist_copa * perfil["dy"])
-        radios_rel.append(perfil["radio_rel"])
+        distCopa = perfil["radio_rel"] * perfil["radio_disco"]
+        perfil["x_copa"] = float(xc + distCopa * perfil["dx"])
+        perfil["y_copa"] = float(yc + distCopa * perfil["dy"])
+        radiosRel.append(perfil["radio_rel"])
 
-    # Usar la mediana entre radios para ignorar posibles radios afectados por una vena gruesa
-    ratio_mediana = float(np.median(radios_rel)) if radios_rel else 0.50
-    ratio_media = float(np.mean(radios_rel)) if radios_rel else 0.50
+    # Tomamos la mediana para que un radio afectado por una vena no distorsione el resultado
+    ratioMediana = float(np.median(radiosRel)) if radiosRel else 0.50
+    ratioMedia = float(np.mean(radiosRel)) if radiosRel else 0.50
 
-    elipse_copa = (
+    elipseCopa = (
         xc, yc,
-        semieje_a * ratio_mediana,
-        semieje_b * ratio_mediana,
-        angulo_disco,
-        len(radios_rel),
+        semiejeA * ratioMediana,
+        semiejeB * ratioMediana,
+        anguloDisco,
+        len(radiosRel),
     )
-    dibujarElipse(mascara_copa, elipse_copa, 1, grosor=-1)
+    dibujarElipse(mascaraCopa, elipseCopa, 1, grosor=-1)
 
     return {
-        "elipse_copa": elipse_copa,
-        "mascara_copa": mascara_copa,
-        "ratio_mediana": ratio_mediana,
-        "ratio_media": ratio_media,
+        "elipse_copa": elipseCopa,
+        "mascara_copa": mascaraCopa,
+        "ratio_mediana": ratioMediana,
+        "ratio_media": ratioMedia,
         "perfiles": perfiles,
-        "lado_radios": "derecha" if usar_mitad_derecha else "izquierda",
+        "lado_radios": "derecha" if usarMitadDerecha else "izquierda",
     }
