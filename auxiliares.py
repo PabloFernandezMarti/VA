@@ -123,6 +123,44 @@ def localizarDiscoDogFov(canalGr, mascaraFov, sigmaDisco=50, sigmaFondo=150,
     return (cx, cy), mapaVis
 
 
+'''Corrige la iluminacion en el canal R, localiza el disco por DoG y recorta la ROI cuadrada.'''
+def localizarYrecortarRoi(imgRgb, gtDisco, gtCopa, sigmaGauss=50, tamRoi=600, sigmaFondo=150, umbralFov=10):
+    canalR, canalG, canalB = cv2.split(imgRgb)
+    canalGr = (canalG.astype(np.float32) + canalR.astype(np.float32)) / 2.0
+
+    # Quitamos el fondo de iluminacion sobre el canal R completo antes de recortar
+    rCorr, fondoR, mascaraFov = corregirIluminacionGaussFov(canalR, sigmaFondo=sigmaFondo, umbralFov=umbralFov)
+
+    # Buscamos el disco usando Diferencia de Gaussianas para descartar reflejos amplios
+    (cx, cy), suavizado = localizarDiscoDogFov(canalGr, mascaraFov, sigmaDisco=sigmaGauss, sigmaFondo=sigmaFondo)
+
+    # Ajustamos las coordenadas del recorte para no salirnos de los limites de la imagen
+    alto, ancho = imgRgb.shape[:2]
+    mitad = tamRoi // 2
+    x1 = max(0, min(cx - mitad, ancho - tamRoi))
+    y1 = max(0, min(cy - mitad, alto - tamRoi))
+    x2 = min(ancho, x1 + tamRoi)
+    y2 = min(alto, y1 + tamRoi)
+
+    return {
+        "r": canalR, "g": canalG, "b": canalB,
+        "suavizado": suavizado,
+        "fondo_r": fondoR,
+        "r_corr": rCorr,
+        "centro": (cx, cy),
+        "caja_roi": (x1, y1, x2, y2),
+        "roi_rgb": imgRgb[y1:y2, x1:x2],
+        "roi_r_orig": canalR[y1:y2, x1:x2],
+        "roi_r": rCorr[y1:y2, x1:x2],
+        "roi_fov": mascaraFov[y1:y2, x1:x2],
+        "roi_g": canalG[y1:y2, x1:x2],
+        "roi_b": canalB[y1:y2, x1:x2],
+        "roi_gt_disco": gtDisco[y1:y2, x1:x2],
+        "roi_gt_copa": gtCopa[y1:y2, x1:x2],
+        "centro_roi": (cx - x1, cy - y1)
+    }
+
+
 '''Calcula el umbral automatico de Otsu usando unicamente los pixeles marcados en la mascara.'''
 def calcularUmbralOtsu(imagen, mascaraValida, percentilTecho=None):
     pixeles = imagen[mascaraValida]
@@ -302,8 +340,9 @@ def bordesGuiaMitadLimpia(bordesBin, mascaraBin, usarMitadDerecha=True):
     return bordesMitad, bordesGuia, xCorte
 
 
-'''Ajusta una elipse a unos bordes binarios mediante la Transformada de Hough (Xie y Ji).'''
-def houghElipse(bordesBin, escala=0.15, ratioMin=0.6, pasoB=1.5):
+'''Ajusta una elipse por Hough (Xie y Ji); si se indica centroRef, pondera segun cercania a ese centro.'''
+def houghElipse(bordesBin, centroRef=None, radioRef=None, sigmaRel=0.25,
+                escala=0.15, ratioMin=0.6, pasoB=1.5):
     filas, cols = np.nonzero(bordesBin)
     if cols.size < 10:
         return None
@@ -319,7 +358,11 @@ def houghElipse(bordesBin, escala=0.15, ratioMin=0.6, pasoB=1.5):
 
     px, py = puntos[:, 0], puntos[:, 1]
     numPuntos = len(puntos)
-    mejorVotos = -1
+    if centroRef is not None:
+        cxRefEsc, cyRefEsc = centroRef[0] * escala, centroRef[1] * escala
+        radioRefEsc = max(1.0, radioRef * escala)
+
+    mejorPuntuacion = -1.0
     mejorElipse = None
 
     # Probamos pares de puntos como extremos candidatos del eje mayor
@@ -354,72 +397,12 @@ def houghElipse(bordesBin, escala=0.15, ratioMin=0.6, pasoB=1.5):
             indiceMejor = int(np.argmax(votosPorB))
             votos = int(votosPorB[indiceMejor])
 
-            if votos > mejorVotos:
-                mejorVotos = votos
-                bEstimado = (indiceMejor + 0.5) * pasoB
-                mejorElipse = (
-                    x0 / escala, y0 / escala,
-                    semiejeA / escala, bEstimado / escala,
-                    float(np.degrees(angulo)), votos,
-                )
-
-    return mejorElipse
-
-
-'''Variante de Hough para elipses que premia centros cercanos a un centro de referencia.'''
-def houghElipsePonderadaCentro(bordesBin, centroRef, radioRef, sigmaRel=0.25,
-                               escala=0.15, ratioMin=0.6, pasoB=1.5):
-    filas, cols = np.nonzero(bordesBin)
-    if cols.size < 10:
-        return None
-
-    puntos = np.unique(np.column_stack((np.round(cols * escala), np.round(filas * escala))), axis=0)
-    if len(puntos) > 120:
-        puntos = puntos[np.linspace(0, len(puntos) - 1, 120, dtype=int)]
-
-    tamMax = max(puntos[:, 0].max() - puntos[:, 0].min(), puntos[:, 1].max() - puntos[:, 1].min())
-    ejeMin, ejeMax = max(6.0, tamMax * 0.55), tamMax * 1.15
-
-    px, py = puntos[:, 0], puntos[:, 1]
-    numPuntos = len(puntos)
-    cxRefEsc, cyRefEsc = centroRef[0] * escala, centroRef[1] * escala
-    radioRefEsc = max(1.0, radioRef * escala)
-
-    mejorPuntuacion = -1.0
-    mejorElipse = None
-
-    for i in range(numPuntos - 1):
-        distancias = np.hypot(px[i + 1:] - px[i], py[i + 1:] - py[i])
-
-        for desplaz in np.where((distancias >= ejeMin) & (distancias <= ejeMax))[0]:
-            j = i + 1 + desplaz
-            semiejeA = 0.5 * distancias[desplaz]
-            x0, y0 = 0.5 * (px[i] + px[j]), 0.5 * (py[i] + py[j])
-            angulo = np.arctan2(py[j] - py[i], px[j] - px[i])
-            cosA, senA = np.cos(angulo), np.sin(angulo)
-
-            rx, ry = px - x0, py - y0
-            coordU = rx * cosA + ry * senA
-            coordV = -rx * senA + ry * cosA
-
-            u2EntreA2 = (coordU * coordU) / (semiejeA * semiejeA)
-            validos = u2EntreA2 < 0.99
-            if not np.any(validos):
-                continue
-
-            valoresB = np.sqrt((coordV[validos] ** 2) / (1.0 - u2EntreA2[validos]))
-            bValidos = valoresB[(valoresB >= ratioMin * semiejeA) & (valoresB <= semiejeA * 1.05)]
-            if bValidos.size == 0:
-                continue
-
-            votosPorB = np.bincount(np.floor(bValidos / pasoB).astype(np.int32))
-            indiceMejor = int(np.argmax(votosPorB))
-            votos = int(votosPorB[indiceMejor])
-
-            # Multiplicamos los votos por un peso gaussiano que baja si el centro se aleja del disco
-            distRel = np.hypot(x0 - cxRefEsc, y0 - cyRefEsc) / radioRefEsc
-            pesoCentro = float(np.exp(-0.5 * (distRel / sigmaRel) ** 2))
-            puntuacion = votos * pesoCentro
+            # Si tenemos centro de referencia, multiplicamos por un peso gaussiano que baja al alejarse
+            if centroRef is not None:
+                distRel = np.hypot(x0 - cxRefEsc, y0 - cyRefEsc) / radioRefEsc
+                puntuacion = votos * float(np.exp(-0.5 * (distRel / sigmaRel) ** 2))
+            else:
+                puntuacion = float(votos)
 
             if puntuacion > mejorPuntuacion:
                 mejorPuntuacion = puntuacion

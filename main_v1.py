@@ -8,15 +8,13 @@ from auxiliares import (
     cargarEtiquetasIndice,
     cargarImagenYgt,
     componentePrincipal,
-    corregirIluminacionGaussFov,
     dibujarElipse,
     envolventeConvexaMascara,
     extraerBordesBinarios,
     guardarEjecucion,
     houghElipse,
-    houghElipsePonderadaCentro,
     limpiarBordes,
-    localizarDiscoDogFov,
+    localizarYrecortarRoi,
     preprocesarCanalCopa,
 )
 from metricas import clasificarGlaucomaCdr, evaluarLocalizacion, evaluarSegmentacion
@@ -45,46 +43,6 @@ TOLERANCIA_FRONTERA_PX = 5.0
 CANAL_COPA = "GB"
 TAM_CIERRE_VASOS = 60
 SIGMA_CENTRO_COPA = 0.25
-
-
-'''Corrige la iluminacion en el canal R, localiza el disco por DoG y recorta la ROI cuadrada.'''
-def localizarYrecortarRoi(imgRgb, gtDisco, gtCopa, sigmaGauss=SIGMA_GAUSS, tamRoi=TAM_ROI, sigmaFondo=SIGMA_FONDO, umbralFov=UMBRAL_FOV):
-    canalR, canalG, canalB = cv2.split(imgRgb)
-    canalGb = (canalG.astype(np.float32) + canalB.astype(np.float32)) / 2.0
-    canalGr = (canalG.astype(np.float32) + canalR.astype(np.float32)) / 2.0
-
-    # Quitamos el fondo de iluminacion sobre el canal R completo antes de recortar
-    rCorr, fondoR, mascaraFov = corregirIluminacionGaussFov(canalR, sigmaFondo=sigmaFondo, umbralFov=umbralFov)
-
-    # Buscamos el disco usando Diferencia de Gaussianas para descartar reflejos amplios
-    (cx, cy), suavizado = localizarDiscoDogFov(canalGr, mascaraFov, sigmaDisco=sigmaGauss, sigmaFondo=sigmaFondo)
-
-    # Ajustamos las coordenadas del recorte para no salirnos de los limites de la imagen
-    alto, ancho = imgRgb.shape[:2]
-    mitad = tamRoi // 2
-    x1 = max(0, min(cx - mitad, ancho - tamRoi))
-    y1 = max(0, min(cy - mitad, alto - tamRoi))
-    x2 = min(ancho, x1 + tamRoi)
-    y2 = min(alto, y1 + tamRoi)
-
-    return {
-        "r": canalR, "g": canalG, "b": canalB, "gb": canalGb, "gr": canalGr,
-        "suavizado": suavizado,
-        "fondo_r": fondoR,
-        "r_corr": rCorr,
-        "mascara_fov": mascaraFov,
-        "centro": (cx, cy),
-        "caja_roi": (x1, y1, x2, y2),
-        "roi_rgb": imgRgb[y1:y2, x1:x2],
-        "roi_r_orig": canalR[y1:y2, x1:x2],
-        "roi_r": rCorr[y1:y2, x1:x2],
-        "roi_fov": mascaraFov[y1:y2, x1:x2],
-        "roi_g": canalG[y1:y2, x1:x2],
-        "roi_b": canalB[y1:y2, x1:x2],
-        "roi_gt_disco": gtDisco[y1:y2, x1:x2],
-        "roi_gt_copa": gtCopa[y1:y2, x1:x2],
-        "centro_roi": (cx - x1, cy - y1)
-    }
 
 
 '''Segmenta primero el disco en el canal R corregido y despues la copa dentro de ese disco.'''
@@ -122,16 +80,13 @@ def segmentarOtsuDosEtapas(roiR, roiG, roiB, tamApertura=TAM_APERTURA, tamCierre
         "apertura_r": aperturaR,
         "cierre_r_sin_filtrar": cierreRSinFiltrar,
         "cierre_r": cierreR,
-        "canal_copa_base": prep["canal_base"],
         "canal_copa_base_disco": prep["canal_base_disco"],
-        "canal_copa_sin_vasos": prep["sin_vasos"],
         "canal_copa_sin_vasos_disco": prep["sin_vasos_disco"],
         "plano_en_disco": prep["plano_en_disco"],
         "coefs_rampa": prep["coefs_rampa"],
         "roi_copa_preparada": roiCopaPreparada,
         "umbral_g": umbralG,
         "mascara_g": mascaraG,
-        "apertura_g_sin_limpiar": aperturaGSinLimpiar,
         "apertura_g": aperturaG,
         "cierre_g": cierreG,
     }
@@ -150,7 +105,7 @@ def ajustarHough(cierreR, cierreG, usarMitadDerecha=True, sigmaCentroCopa=SIGMA_
     if elipseDisco is not None:
         centroDisco = (elipseDisco[0], elipseDisco[1])
         radioDisco = 0.5 * (elipseDisco[2] + elipseDisco[3])
-        elipseCopa = houghElipsePonderadaCentro(bordesG, centroDisco, radioDisco, sigmaRel=sigmaCentroCopa)
+        elipseCopa = houghElipse(bordesG, centroRef=centroDisco, radioRef=radioDisco, sigmaRel=sigmaCentroCopa)
     else:
         elipseCopa = houghElipse(bordesG)
 
@@ -161,8 +116,8 @@ def ajustarHough(cierreR, cierreG, usarMitadDerecha=True, sigmaCentroCopa=SIGMA_
 
     return {
         "bordes_r": bordesR, "bordes_g": bordesG,
-        "bordes_r_mitad": bordesRMitad, "bordes_g_mitad": bordesG.copy(),
-        "bordes_r_guia": bordesRGuia, "bordes_g_guia": bordesG.copy(),
+        "bordes_r_mitad": bordesRMitad,
+        "bordes_r_guia": bordesRGuia,
         "x_corte_r": xCorteR,
         "lado_guia": "derecha" if usarMitadDerecha else "izquierda",
         "elipse_disco": elipseDisco, "elipse_copa": elipseCopa,

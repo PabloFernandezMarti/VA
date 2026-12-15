@@ -211,45 +211,24 @@ def crearFiguraBordesYHough(hough, otsu=None):
 
     # Paneles de la copa (contorno completo sin espejo)
     visBordesCopa = cv2.cvtColor(hough["bordes_g"] * 255, cv2.COLOR_GRAY2RGB)
-    visMitadCopa = cv2.cvtColor(hough["bordes_g_mitad"] * 255, cv2.COLOR_GRAY2RGB)
-    visEspejoCopa = cv2.cvtColor(hough["bordes_g_guia"] * 255, cv2.COLOR_GRAY2RGB)
-    tituloMitadCopa = "Borde usado en Copa (sin espejo)"
-    tituloEspejoCopa = "Contorno guia Copa (sin espejo)"
-    tituloHoughCopa = "Contorno + Hough Elipse (Copa)"
-
-    visHoughCopa = cv2.cvtColor(hough["bordes_g_guia"] * 255, cv2.COLOR_GRAY2RGB)
+    visHoughCopa = visBordesCopa.copy()
     dibujarElipse(visHoughCopa, hough["elipse_copa"], (0, 255, 255), grosor=3)
 
-    if otsu is not None:
-        figura, ejes = plt.subplots(2, 6, figsize=(23, 8.2), num="4. Mascara inicial, efecto espejo y ajuste Hough")
-        paneles = [
-            (otsu["cierre_r"], "1. Mascara inicial Disco (Otsu)", "gray", (0, 1)),
-            (visBordesDisco, "2. Borde completo Disco", None, None),
-            (visMitadDisco, f"3. Mitad {lado} (x {condicion} {hough['x_corte_r']})", None, None),
-            (visEspejoDisco, "4. Efecto espejo (guia simetrica)", None, None),
-            (visHoughDisco, "5. Ajuste Hough (Disco)", None, None),
-            (hough["mascara_elip_r"], "6. Mascara final Hough (Disco)", "gray", (0, 1)),
-            (otsu["cierre_g"], "1. Mascara inicial Copa", "gray", (0, 1)),
-            (visBordesCopa, "2. Borde completo Copa", None, None),
-            (visMitadCopa, f"3. {tituloMitadCopa}", None, None),
-            (visEspejoCopa, f"4. {tituloEspejoCopa}", None, None),
-            (visHoughCopa, f"5. {tituloHoughCopa}", None, None),
-            (hough["mascara_elip_g"], "6. Mascara final Hough (Copa)", "gray", (0, 1)),
-        ]
-    else:
-        figura, ejes = plt.subplots(2, 5, figsize=(21, 8.5), num="4. Bordes, efecto espejo y ajuste de elipses (Hough)")
-        paneles = [
-            (visBordesDisco, "Borde binario completo Disco", None, None),
-            (visMitadDisco, f"Mitad {lado} Disco (x {condicion} {hough['x_corte_r']})", None, None),
-            (visEspejoDisco, "Efecto espejo Disco (guia simetrica)", None, None),
-            (visHoughDisco, "Guia simetrica + Hough Elipse (Disco)", None, None),
-            (hough["mascara_elip_r"], "Mascara Elipse Hough (Disco)", "gray", (0, 1)),
-            (visBordesCopa, "Borde binario completo Copa", None, None),
-            (visMitadCopa, tituloMitadCopa, None, None),
-            (visEspejoCopa, tituloEspejoCopa, None, None),
-            (visHoughCopa, tituloHoughCopa, None, None),
-            (hough["mascara_elip_g"], "Mascara Elipse Hough (Copa)", "gray", (0, 1)),
-        ]
+    figura, ejes = plt.subplots(2, 6, figsize=(23, 8.2), num="4. Mascara inicial, efecto espejo y ajuste Hough")
+    paneles = [
+        (otsu["cierre_r"], "1. Mascara inicial Disco (Otsu)", "gray", (0, 1)),
+        (visBordesDisco, "2. Borde completo Disco", None, None),
+        (visMitadDisco, f"3. Mitad {lado} (x {condicion} {hough['x_corte_r']})", None, None),
+        (visEspejoDisco, "4. Efecto espejo (guia simetrica)", None, None),
+        (visHoughDisco, "5. Ajuste Hough (Disco)", None, None),
+        (hough["mascara_elip_r"], "6. Mascara final Hough (Disco)", "gray", (0, 1)),
+        (otsu["cierre_g"], "1. Mascara inicial Copa", "gray", (0, 1)),
+        (visBordesCopa, "2. Borde completo Copa", None, None),
+        (visBordesCopa, "3. Borde usado en Copa (sin espejo)", None, None),
+        (visBordesCopa, "4. Contorno guia Copa (sin espejo)", None, None),
+        (visHoughCopa, "5. Contorno + Hough Elipse (Copa)", None, None),
+        (hough["mascara_elip_g"], "6. Mascara final Hough (Copa)", "gray", (0, 1)),
+    ]
 
     for eje, (imagen, titulo, mapaColor, rango) in zip(ejes.ravel(), paneles):
         opciones = {"vmin": rango[0], "vmax": rango[1]} if rango else {}
