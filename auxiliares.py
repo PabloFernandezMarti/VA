@@ -82,8 +82,7 @@ def corregirIluminacionGaussFov(canalR, sigmaFondo=150, umbralFov=10):
 
 
 '''Localiza el disco optico mediante Diferencia de Gaussianas (DoG) dentro del FOV.'''
-def localizarDiscoDogFov(canalGr, mascaraFov, sigmaDisco=50, sigmaFondo=150,
-                         margenFov=60, factorEscala=4):
+def localizarDiscoDogFov(canalGr, mascaraFov, sigmaDisco=50, sigmaFondo=150, margenFov=60, factorEscala=4):
     alto, ancho = canalGr.shape[:2]
     escala = max(1, int(factorEscala))
     anchoReducido = max(16, ancho // escala)
@@ -341,8 +340,7 @@ def bordesGuiaMitadLimpia(bordesBin, mascaraBin, usarMitadDerecha=True):
 
 
 '''Ajusta una elipse por Hough (Xie y Ji); si se indica centroRef, pondera segun cercania a ese centro.'''
-def houghElipse(bordesBin, centroRef=None, radioRef=None, sigmaRel=0.25,
-                escala=0.15, ratioMin=0.6, pasoB=1.5):
+def houghElipse(bordesBin, centroRef=None, radioRef=None, sigmaRel=0.25, escala=0.15, ratioMin=0.6, pasoB=1.5):
     filas, cols = np.nonzero(bordesBin)
     if cols.size < 10:
         return None
@@ -436,8 +434,7 @@ def cierre1D(perfil, tamKernel=11):
 
 
 '''Muestrea perfiles de color RGB desde el centro del disco hasta su borde en la mitad limpia.'''
-def muestrearPerfilesRadiales(roiRgb, mascaraDisco, elipseDisco, usarMitadDerecha=True,
-                              numRadios=9, anguloMax=80, numMuestras=80):
+def muestrearPerfilesRadiales(roiRgb, mascaraDisco, elipseDisco, usarMitadDerecha=True, numRadios=9, anguloMax=80, numMuestras=80):
     xc, yc, semiejeA, semiejeB, _, _ = elipseDisco
     alto, ancho = roiRgb.shape[:2]
 
@@ -484,8 +481,7 @@ def muestrearPerfilesRadiales(roiRgb, mascaraDisco, elipseDisco, usarMitadDerech
 
 
 '''Encuentra el borde de la copa en un perfil radial leyendo desde el rim hacia el centro.'''
-def detectarRadioCopaEnPerfil(rNorm, perfilR, perfilG, perfilB, tamCierre1d=11,
-                              fraccionSalto=0.30, zonaRim=(0.78, 0.92), zonaCopa=(0.0, 0.40)):
+def detectarRadioCopaEnPerfil(rNorm, perfilR, perfilG, perfilB, tamCierre1d=11, fraccionSalto=0.30, zonaRim=(0.78, 0.92), zonaCopa=(0.0, 0.40)):
     # Rellenamos valles de venas con cierre 1D y suavizamos replicando los extremos
     filtro = np.array([1.0, 2.0, 3.0, 2.0, 1.0], dtype=np.float32)
     filtro /= filtro.sum()
@@ -526,8 +522,7 @@ def detectarRadioCopaEnPerfil(rNorm, perfilR, perfilG, perfilB, tamCierre1d=11,
 
 
 '''Segmenta la copa mediante perfiles radiales RGB y construye su elipse escalando la del disco.'''
-def detectarCopaPerfilesRadiales(roiRgb, mascaraDisco, elipseDisco, usarMitadDerecha=True,
-                                 numRadios=9, anguloMax=80, tamCierre1d=11, fraccionSalto=0.30):
+def detectarCopaPerfilesRadiales(roiRgb, mascaraDisco, elipseDisco, usarMitadDerecha=True, numRadios=9, anguloMax=80, tamCierre1d=11, fraccionSalto=0.30):
     mascaraCopa = np.zeros_like(mascaraDisco, dtype=np.uint8)
     if elipseDisco is None:
         return {

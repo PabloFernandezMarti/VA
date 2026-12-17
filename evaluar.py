@@ -240,8 +240,7 @@ def imprimirTablaClasificacionYroc(filas, nombreConjunto, clasificacion, roc, or
 
 
 '''Imprime todas las tablas resumen de localizacion, segmentacion, CDR y peores casos.'''
-def imprimirTablaResumen(filas, nombreConjunto, toleranciaPx, version="v1",
-                         clasificacion=None, roc=None, origenUmbral=""):
+def imprimirTablaResumen(filas, nombreConjunto, toleranciaPx, version="v1", clasificacion=None, roc=None, origenUmbral=""):
     total = len(filas)
     completos = sum(fila["loc_disco_completo"] for fila in filas)
     errMedia, errDesv, errMed = resumirColumna(filas, "loc_error_px")
@@ -363,8 +362,7 @@ def guardarCsv(filas, rutaCsv):
 
 
 '''Evalua un lote completo (dev o test), calcula clasificacion/ROC y muestra las tablas.'''
-def evaluarLote(nombreLote, idsImagenes, etiquetasIndice, version, espejo, toleranciaPx,
-                umbralFijo=None, origenUmbralFijo=None):
+def evaluarLote(nombreLote, idsImagenes, etiquetasIndice, version, espejo, toleranciaPx, umbralFijo=None, origenUmbralFijo=None):
     umbralRef = umbralFijo if umbralFijo is not None else (
         v1.UMBRAL_CDR_GLAUCOMA if version == "v1" else v2.UMBRAL_CDR_GLAUCOMA
     )
