@@ -12,7 +12,7 @@ from metricas import evaluarCdr, metricasRegion
 
 
 # Configuracion rapida (tambien se puede pasar por terminal con --percentil)
-PERCENTIL_TECHO_DISCO = 90  # None = sin techo (Otsu original)
+PERCENTIL_TECHO_DISCO = "auto"  # "auto" = elegido por imagen (solo v2), numero fijo (ej. 90) o None = sin techo
 VERSION = "v2"              # "v2" (Perfiles RGB) o "v1" (Convex Hull)
 GROSOR_CONTORNO = 5         # Grosor de contornos/elipses para verse bien en el mosaico
 
@@ -27,7 +27,18 @@ def parsearPercentil(valor):
     txt = str(valor).strip().lower()
     if txt in ("none", "sin", "base", "100"):
         return None
+    if txt == "auto":
+        return "auto"
     return float(txt)
+
+
+'''Texto corto del percentil para titulos y mensajes.'''
+def etiquetaPercentil(percentilTecho):
+    if percentilTecho == "auto":
+        return "Techo automatico (P80-P96)"
+    if percentilTecho is None:
+        return "Sin techo (Otsu base)"
+    return f"Techo P{percentilTecho:.0f}"
 
 
 '''Ejecuta el flujo en una imagen y devuelve la ROI con elipses reales y predichas.'''
@@ -55,12 +66,20 @@ def generarPanelImagen(idImagen, percentilTecho, version):
         elipseCopa = hough["elipse_copa"]
         mascaraDisco = hough["mascara_elip_r"]
         mascaraCopa = hough["mascara_elip_g"]
+        percentilUsado = percentilTecho
     else:
-        _, houghDisco = v2.segmentarYajustarDisco(
-            loc["roi_r"], v2.TAM_APERTURA, v2.TAM_CIERRE,
-            centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"],
-            usarMitadDerecha=usarMitadDerecha, percentilTechoDisco=percentilTecho,
-        )
+        if percentilTecho == "auto":
+            otsuDisco, houghDisco = v2.segmentarDiscoPercentilAuto(
+                loc["roi_r"], centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"],
+                usarMitadDerecha=usarMitadDerecha,
+            )
+        else:
+            otsuDisco, houghDisco = v2.segmentarYajustarDisco(
+                loc["roi_r"], v2.TAM_APERTURA, v2.TAM_CIERRE,
+                centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"],
+                usarMitadDerecha=usarMitadDerecha, percentilTechoDisco=percentilTecho,
+            )
+        percentilUsado = otsuDisco["percentil"]
         copaRadial = v2.detectarCopaV2(
             loc["roi_rgb"], houghDisco, usarMitadDerecha=usarMitadDerecha,
             numRadios=v2.NUM_RADIOS_COPA, anguloMax=v2.ANGULO_MAX_RADIOS,
@@ -91,13 +110,14 @@ def generarPanelImagen(idImagen, percentilTecho, version):
         "dice_disco": diceDisco,
         "dice_copa": diceCopa,
         "error_cdr": cdr["error_abs_cdr"],
+        "percentil": percentilUsado,
     }
 
 
 '''Dibuja las 40 imagenes de dev en una unica ventana (4 filas x 10 columnas).'''
 def crearVentanaMosaico(resultados, percentilTecho, version, plt):
     filas, columnas = 4, 10
-    etqPct = "Sin techo (Otsu base)" if percentilTecho is None else f"Techo P{percentilTecho:.0f}"
+    etqPct = etiquetaPercentil(percentilTecho)
 
     figura, ejes = plt.subplots(
         filas, columnas, figsize=(21, 9.8),
@@ -108,8 +128,10 @@ def crearVentanaMosaico(resultados, percentilTecho, version, plt):
         eje.imshow(res["imagen"])
         # Resaltamos en rojo si el disco queda por debajo de 0.80 de Dice
         colorTitulo = "#c62828" if res["dice_disco"] < 0.80 else "#111111"
+        # En modo automatico indicamos el percentil elegido para cada imagen
+        etqImg = f"{res['id']} P{res['percentil']}" if percentilTecho == "auto" else res["id"]
         eje.set_title(
-            f"{res['id']}  (D:{res['dice_disco']:.2f} C:{res['dice_copa']:.2f})",
+            f"{etqImg}  (D:{res['dice_disco']:.2f} C:{res['dice_copa']:.2f})",
             fontsize=8.5, fontweight="bold" if res["dice_disco"] < 0.80 else "normal",
             color=colorTitulo, pad=3,
         )
@@ -152,7 +174,7 @@ def main():
     )
     parser.add_argument(
         "-p", "--percentil", default=PERCENTIL_TECHO_DISCO,
-        help="Percentil techo para Otsu del disco (ej. 90, 92, 95 o 'none' para sin techo)",
+        help="Percentil techo para Otsu del disco: 'auto' (por imagen, solo v2), un numero fijo (ej. 90) o 'none' para sin techo",
     )
     parser.add_argument(
         "--version", choices=["v1", "v2"], default=VERSION,
@@ -174,19 +196,21 @@ def main():
     import matplotlib.pyplot as plt
 
     percentilTecho = parsearPercentil(args.percentil)
+    if percentilTecho == "auto" and args.version == "v1":
+        parser.error("el percentil 'auto' solo esta implementado en v2; usa un percentil fijo con --version v1")
 
     with open(RUTA_SPLIT, "r", encoding="utf-8") as archivo:
         idsDev = json.load(archivo)["dev"]
 
-    etqPct = "sin techo" if percentilTecho is None else f"P{percentilTecho:.0f}"
-    print(f"Procesando {len(idsDev)} imagenes de dev ({args.version.upper()}, {etqPct})...")
+    print(f"Procesando {len(idsDev)} imagenes de dev ({args.version.upper()}, {etiquetaPercentil(percentilTecho)})...")
 
     resultados = []
     for indice, idImagen in enumerate(idsDev, 1):
         res = generarPanelImagen(idImagen, percentilTecho, args.version)
         resultados.append(res)
+        etqP = "sin techo" if res["percentil"] is None else f"P{res['percentil']:g}"
         print(
-            f"  [{indice:2d}/{len(idsDev)}] {idImagen} -> "
+            f"  [{indice:2d}/{len(idsDev)}] {idImagen} ({etqP}) -> "
             f"Disco={res['dice_disco']:.3f} | Copa={res['dice_copa']:.3f} | "
             f"ErrCDR={res['error_cdr']:.3f}"
         )

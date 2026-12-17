@@ -36,6 +36,7 @@ TAM_ROI = 600
 TAM_APERTURA = 15
 TAM_CIERRE = 50
 PERCENTIL_TECHO_DISCO = 90    # Techo en percentil superior antes de Otsu para nivelar copas muy brillantes
+PERCENTILES_CANDIDATOS = range(80, 97, 1)  # Percentiles techo que se prueban (P80 a P96; range no incluye el final)
 TOLERANCIA_FRONTERA_PX = 5.0
 
 # Parametros especificos de la deteccion de copa por perfiles radiales
@@ -74,6 +75,7 @@ def segmentarYajustarDisco(roiR, tamApertura=TAM_APERTURA, tamCierre=TAM_CIERRE,
         "apertura_r": aperturaR,
         "cierre_r_sin_filtrar": cierreRSinFiltrar,
         "cierre_r": cierreR,
+        "percentil": percentilTechoDisco,
     }
     houghDisco = {
         "bordes_r": bordesR,
@@ -85,6 +87,23 @@ def segmentarYajustarDisco(roiR, tamApertura=TAM_APERTURA, tamCierre=TAM_CIERRE,
         "mascara_elip_r": mascaraElipR,
     }
     return otsuDisco, houghDisco
+
+
+'''Prueba varios percentiles techo y se queda con el disco cuya mascara de Otsu mejor encaja con su elipse de Hough.'''
+def segmentarDiscoPercentilAuto(roiR, centroRoi=None, roiFov=None, usarMitadDerecha=True, percentiles=PERCENTILES_CANDIDATOS):
+    mejorEncaje = -1.0
+    for percentil in percentiles:
+        otsuDisco, houghDisco = segmentarYajustarDisco(
+            roiR, centroRoi=centroRoi, roiFov=roiFov,
+            usarMitadDerecha=usarMitadDerecha, percentilTechoDisco=percentil,
+        )
+        # Encaje = IoU entre la mascara de Otsu y su elipse (1 = la mascara ya es una elipse perfecta)
+        mascara = otsuDisco["cierre_r"] > 0
+        elipse = houghDisco["mascara_elip_r"] > 0
+        encaje = (mascara & elipse).sum() / max((mascara | elipse).sum(), 1)
+        if encaje > mejorEncaje:
+            mejorEncaje, mejorOtsu, mejorHough = encaje, otsuDisco, houghDisco
+    return mejorOtsu, mejorHough
 
 
 '''Detecta la copa centrandola en el disco y leyendo perfiles RGB desde el rim hacia el centro.'''
@@ -104,7 +123,7 @@ def imprimirResumenV2(nombreImg, loc, otsuDisco, houghDisco, copaRadial, metrica
     imprimirSeccion(f"1. OPERACIONES APLICADAS (VARIANTE 2 - PERFILES RGB) - Imagen: {nombreImg}")
     print(f"  * Preprocesado global : Espejo horizontal = {ESPEJO_HORIZONTAL} | Correccion fondo R = Gauss FOV (sigma={SIGMA_FONDO}, umbral FOV={UMBRAL_FOV})")
     print(f"  * Localizacion y ROI  : Maximo DoG en (G+R)/2 (sigma={SIGMA_GAUSS}-{SIGMA_FONDO}) | Recorte ROI = {TAM_ROI}x{TAM_ROI} px")
-    print(f"  * Segmentacion Disco  : Otsu R corr. (techo P{PERCENTIL_TECHO_DISCO}) -> Apertura ({TAM_APERTURA}px) -> limpiarBordes -> Cierre ({TAM_CIERRE}px) -> comp. principal -> Hough mitad {houghDisco['lado_guia']}")
+    print(f"  * Segmentacion Disco  : Otsu R corr. (techo auto P{otsuDisco['percentil']}) -> Apertura ({TAM_APERTURA}px) -> limpiarBordes -> Cierre ({TAM_CIERRE}px) -> comp. principal -> Hough mitad {houghDisco['lado_guia']}")
     print(
         f"  * Deteccion Copa (V2) : Centro = centro de elipseDisco | {NUM_RADIOS_COPA} radios en mitad {copaRadial['lado_radios']} "
         f"(+-{ANGULO_MAX_RADIOS} grados) | Cierre 1D venas = {TAM_CIERRE_1D_RADIO} | Salto desde rim = {FRACCION_SALTO_RIM:.2f}"
@@ -250,11 +269,9 @@ def main():
 
     # Paso 2: segmentacion y ajuste Hough del disco
     usarMitadDerecha = loc["centro"][0] < (imgRgb.shape[1] // 2)
-    otsuDisco, houghDisco = segmentarYajustarDisco(
-        loc["roi_r"], TAM_APERTURA, TAM_CIERRE,
-        centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"],
+    otsuDisco, houghDisco = segmentarDiscoPercentilAuto(
+        loc["roi_r"], centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"],
         usarMitadDerecha=usarMitadDerecha,
-        percentilTechoDisco=PERCENTIL_TECHO_DISCO,
     )
 
     # Paso 3: deteccion de la copa por perfiles radiales RGB en la mitad limpia

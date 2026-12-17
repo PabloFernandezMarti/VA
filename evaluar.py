@@ -66,11 +66,9 @@ def evaluarImagen(idImagen, version="v1", espejo=False, toleranciaPx=v1.TOLERANC
             imgRgb, gtDisco, gtCopa, v2.SIGMA_GAUSS, v2.TAM_ROI, v2.SIGMA_FONDO, v2.UMBRAL_FOV,
         )
         usarMitadDerecha = loc["centro"][0] < (imgRgb.shape[1] // 2)
-        otsuDisco, houghDisco = v2.segmentarYajustarDisco(
-            loc["roi_r"], v2.TAM_APERTURA, v2.TAM_CIERRE,
-            centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"],
+        otsuDisco, houghDisco = v2.segmentarDiscoPercentilAuto(
+            loc["roi_r"], centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"],
             usarMitadDerecha=usarMitadDerecha,
-            percentilTechoDisco=v2.PERCENTIL_TECHO_DISCO,
         )
         copaRadial = v2.detectarCopaV2(
             loc["roi_rgb"], houghDisco,
