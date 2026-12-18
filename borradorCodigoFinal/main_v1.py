@@ -4,17 +4,18 @@ import matplotlib.pyplot as plt
 
 from auxiliares import (
     TAM_APERTURA,
+    TAM_CIERRE,
     TOLERANCIA_FRONTERA_PX,
-    ajustarElipseDisco,
+    bordesGuiaMitadLimpia,
     calcularUmbralOtsu,
     cargarImagenYgt,
+    componentePrincipal,
     dibujarElipse,
     extraerBordesBinarios,
     guardarEjecucion,
     houghElipse,
     limpiarBordes,
     localizarYrecortarRoi,
-    segmentarDisco,
 )
 from metricas import evaluarLocalizacion, evaluarSegmentacion
 from visualizacion import crearFigurasV1, imprimirDiagnostico, imprimirElipse, imprimirMetricas
@@ -28,6 +29,29 @@ UMBRAL_CDR_GLAUCOMA = 0.4701   # Umbral de Youden calibrado en dev
 
 TAM_CIERRE_VASOS = 60          # Cierre en grises que rellena las venas antes del Otsu de la copa
 SIGMA_CENTRO_COPA = 0.25       # Anchura de la ponderacion por cercania al centro del disco (en radios)
+
+
+def segmentarDisco(roiR, roiFov, centroRoi):
+    """Disco: Otsu en R corregido -> apertura -> limpiar bordes -> cierre -> componente principal."""
+    kernelApertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (TAM_APERTURA, TAM_APERTURA))
+    kernelCierre = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (TAM_CIERRE, TAM_CIERRE))
+
+    umbral = calcularUmbralOtsu(roiR, roiFov)
+    mascaraOtsu = ((roiR > umbral) & roiFov).astype(np.uint8)
+    aperturaSinLimpiar = cv2.morphologyEx(mascaraOtsu, cv2.MORPH_OPEN, kernelApertura)
+    # Se limpian los bordes antes del cierre para que el cierre no pegue esas manchas al disco
+    apertura = limpiarBordes(aperturaSinLimpiar, centroRoi)
+    cierreSinFiltrar = cv2.morphologyEx(apertura, cv2.MORPH_CLOSE, kernelCierre)
+    disco = componentePrincipal(cierreSinFiltrar)
+
+    return {
+        "umbral": umbral,
+        "mascara_otsu": mascaraOtsu,
+        "apertura_sin_limpiar": aperturaSinLimpiar,
+        "apertura": apertura,
+        "cierre_sin_filtrar": cierreSinFiltrar,
+        "disco": disco,
+    }
 
 
 def quitarRampaEnMascara(canalGris, mascaraDisco):
@@ -102,6 +126,26 @@ def segmentarCopa(roiRgb, mascaraDisco, centroRoi):
         "mascara_otsu": mascaraOtsu,
         "apertura": apertura,
         "copa": copa,
+    }
+
+
+def ajustarElipseDisco(mascaraDisco, usarMitadDerecha):
+    """Ajusta la elipse del disco por Hough sobre la mitad limpia del contorno reflejada en espejo."""
+    bordes = extraerBordesBinarios(mascaraDisco)
+    bordesMitad, bordesGuia, xCorte = bordesGuiaMitadLimpia(bordes, mascaraDisco, usarMitadDerecha)
+    elipse = houghElipse(bordesGuia)
+
+    mascaraElipse = np.zeros_like(mascaraDisco, dtype=np.uint8)
+    dibujarElipse(mascaraElipse, elipse, 1, grosor=-1)
+
+    return {
+        "bordes": bordes,
+        "bordes_mitad": bordesMitad,
+        "bordes_guia": bordesGuia,
+        "x_corte": xCorte,
+        "lado_guia": "derecha" if usarMitadDerecha else "izquierda",
+        "elipse": elipse,
+        "mascara": mascaraElipse,
     }
 
 

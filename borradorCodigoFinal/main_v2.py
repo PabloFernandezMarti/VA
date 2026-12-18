@@ -3,13 +3,19 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from auxiliares import (
+    TAM_APERTURA,
+    TAM_CIERRE,
     TOLERANCIA_FRONTERA_PX,
-    ajustarElipseDisco,
+    bordesGuiaMitadLimpia,
+    calcularUmbralOtsu,
     cargarImagenYgt,
+    componentePrincipal,
     dibujarElipse,
+    extraerBordesBinarios,
     guardarEjecucion,
+    houghElipse,
+    limpiarBordes,
     localizarYrecortarRoi,
-    segmentarDisco,
 )
 from metricas import evaluarLocalizacion, evaluarSegmentacion
 from visualizacion import crearFigurasV2, imprimirDiagnostico, imprimirElipse, imprimirMetricas
@@ -31,12 +37,52 @@ ZONA_RIM = (0.78, 0.92)                     # Tramo del radio (fraccion del disc
 ZONA_COPA = (0.0, 0.40)                     # Tramo del radio donde se mide el brillo maximo de la copa
 
 
+def segmentarYajustarDisco(roiR, roiFov, centroRoi, percentilTecho, usarMitadDerecha):
+    """Disco: Otsu con techo por percentil -> apertura -> limpiar bordes -> cierre -> componente principal -> Hough en la mitad limpia."""
+    kernelApertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (TAM_APERTURA, TAM_APERTURA))
+    kernelCierre = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (TAM_CIERRE, TAM_CIERRE))
+
+    # Otsu recortando los brillos por encima del percentil y limpieza morfologica en cascada
+    umbral = calcularUmbralOtsu(roiR, roiFov, percentilTecho)
+    mascaraOtsu = ((roiR > umbral) & roiFov).astype(np.uint8)
+    aperturaSinLimpiar = cv2.morphologyEx(mascaraOtsu, cv2.MORPH_OPEN, kernelApertura)
+    apertura = limpiarBordes(aperturaSinLimpiar, centroRoi)
+    cierreSinFiltrar = cv2.morphologyEx(apertura, cv2.MORPH_CLOSE, kernelCierre)
+    mascaraDisco = componentePrincipal(cierreSinFiltrar)
+
+    # Contorno, mitad limpia reflejada en espejo y elipse por Hough
+    bordes = extraerBordesBinarios(mascaraDisco)
+    bordesMitad, bordesGuia, xCorte = bordesGuiaMitadLimpia(bordes, mascaraDisco, usarMitadDerecha)
+    elipse = houghElipse(bordesGuia)
+    mascaraElipse = np.zeros_like(mascaraDisco, dtype=np.uint8)
+    dibujarElipse(mascaraElipse, elipse, 1, grosor=-1)
+
+    disco = {
+        "umbral": umbral,
+        "percentil": percentilTecho,
+        "mascara_otsu": mascaraOtsu,
+        "apertura_sin_limpiar": aperturaSinLimpiar,
+        "apertura": apertura,
+        "cierre_sin_filtrar": cierreSinFiltrar,
+        "disco": mascaraDisco,
+    }
+    houghDisco = {
+        "bordes": bordes,
+        "bordes_mitad": bordesMitad,
+        "bordes_guia": bordesGuia,
+        "x_corte": xCorte,
+        "lado_guia": "derecha" if usarMitadDerecha else "izquierda",
+        "elipse": elipse,
+        "mascara": mascaraElipse,
+    }
+    return disco, houghDisco
+
+
 def segmentarDiscoPercentilAuto(loc, usarMitadDerecha):
     """Prueba cada percentil techo y se queda con el disco cuya mascara de Otsu mejor encaja (IoU) con su elipse de Hough."""
     mejorEncaje = -1.0
     for percentil in PERCENTILES_CANDIDATOS:
-        disco = segmentarDisco(loc["roi_r"], loc["roi_fov"], loc["centro_roi"], percentilTecho=percentil)
-        houghDisco = ajustarElipseDisco(disco["disco"], usarMitadDerecha)
+        disco, houghDisco = segmentarYajustarDisco(loc["roi_r"], loc["roi_fov"], loc["centro_roi"], percentil, usarMitadDerecha)
 
         mascara = disco["disco"] > 0
         elipse = houghDisco["mascara"] > 0

@@ -204,30 +204,6 @@ def componentePrincipal(mascaraBin):
     return (etiquetas == etiquetaMayor).astype(np.uint8)
 
 
-def segmentarDisco(roiR, roiFov, centroRoi, percentilTecho=None):
-    """Segmenta el disco: Otsu en R corregido -> apertura -> limpiar bordes -> cierre -> componente principal."""
-    kernelApertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (TAM_APERTURA, TAM_APERTURA))
-    kernelCierre = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (TAM_CIERRE, TAM_CIERRE))
-
-    umbral = calcularUmbralOtsu(roiR, roiFov, percentilTecho)
-    mascaraOtsu = ((roiR > umbral) & roiFov).astype(np.uint8)
-    aperturaSinLimpiar = cv2.morphologyEx(mascaraOtsu, cv2.MORPH_OPEN, kernelApertura)
-    # Se limpian los bordes antes del cierre para que el cierre no pegue esas manchas al disco
-    apertura = limpiarBordes(aperturaSinLimpiar, centroRoi)
-    cierreSinFiltrar = cv2.morphologyEx(apertura, cv2.MORPH_CLOSE, kernelCierre)
-    disco = componentePrincipal(cierreSinFiltrar)
-
-    return {
-        "umbral": umbral,
-        "percentil": percentilTecho,
-        "mascara_otsu": mascaraOtsu,
-        "apertura_sin_limpiar": aperturaSinLimpiar,
-        "apertura": apertura,
-        "cierre_sin_filtrar": cierreSinFiltrar,
-        "disco": disco,
-    }
-
-
 def extraerBordesBinarios(mascaraBin):
     """Contorno de 1 pixel: la mascara menos su erosion."""
     return (mascaraBin - cv2.erode(mascaraBin, np.ones((3, 3), np.uint8))).astype(np.uint8)
@@ -337,23 +313,3 @@ def dibujarElipse(imagen, elipse, color, grosor=-1):
     centro = (int(round(xc)), int(round(yc)))
     ejes = (max(1, int(round(semiejeA))), max(1, int(round(semiejeB))))
     cv2.ellipse(imagen, centro, ejes, angulo, 0, 360, color, grosor)
-
-
-def ajustarElipseDisco(mascaraDisco, usarMitadDerecha):
-    """Ajusta la elipse del disco por Hough sobre la mitad limpia del contorno reflejada en espejo."""
-    bordes = extraerBordesBinarios(mascaraDisco)
-    bordesMitad, bordesGuia, xCorte = bordesGuiaMitadLimpia(bordes, mascaraDisco, usarMitadDerecha)
-    elipse = houghElipse(bordesGuia)
-
-    mascaraElipse = np.zeros_like(mascaraDisco, dtype=np.uint8)
-    dibujarElipse(mascaraElipse, elipse, 1, grosor=-1)
-
-    return {
-        "bordes": bordes,
-        "bordes_mitad": bordesMitad,
-        "bordes_guia": bordesGuia,
-        "x_corte": xCorte,
-        "lado_guia": "derecha" if usarMitadDerecha else "izquierda",
-        "elipse": elipse,
-        "mascara": mascaraElipse,
-    }
