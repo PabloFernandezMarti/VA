@@ -421,13 +421,30 @@
     \end{itemize}
   
     Todas las variantes se evalúan automáticamente frente a las máscaras de referencia (\textit{ground truth}) mediante cuatro grupos de métricas:
-    \begin{itemize} 
-        \item \textbf{Localización:} error euclídeo entre el centroide estimado y el centroide real del disco (en píxeles) y porcentaje del área del disco contenida dentro de la ROI. 
-        \item \textbf{Solapamiento de región:} índice de Dice, intersección sobre unión (IoU), precisión (penaliza la sobresegmentación) y sensibilidad (penaliza la subsegmentación). 
-        \item \textbf{Precisión en frontera:} métricas calculadas mediante la transformada de distancia euclídea entre contornos, incluyendo la distancia simétrica media (\textit{ASSD}), la distancia de Hausdorff 
-        (\textit{HD} y su percentil 95, \textit{HD95}) y el \textit{Boundary F1-score} (\textit{BF-score}) con tolerancia de 5 píxeles. 
-        \item \textbf{Estimación clínica del CDR:} error absoluto medio (\textit{MAE}) del CDR vertical frente al valor de referencia, sesgo medio y capacidad de discriminación entre ojos normales y con 
-        glaucoma (correlación de Pearson $r$ y área bajo la curva ROC).
+    \begin{itemize}
+        \item \textbf{Localización:}
+        \begin{itemize}
+            \item \textbf{Error de centroide:} distancia en píxeles entre el centro estimado y el centro real del disco.
+            \item \textbf{Cobertura en ROI:} porcentaje del área del disco contenida dentro del recorte.
+        \end{itemize}
+        \item \textbf{Solapamiento de región:}
+        \begin{itemize}
+            \item \textbf{Dice e IoU:} miden de $0$ a $1$ cuánto coinciden la máscara predicha y la real.
+            \item \textbf{Precisión:} qué parte de lo predicho es correcto (penaliza sobrestimar).
+            \item \textbf{Sensibilidad:} qué parte del área real se logra detectar (penaliza quedarse corto).
+        \end{itemize}
+        \item \textbf{Precisión en frontera:}
+        \begin{itemize}
+            \item \textbf{ASSD:} distancia media en píxeles entre el contorno predicho y el real.
+            \item \textbf{HD y HD95:} peor error de borde (\textit{HD}) y su percentil 95 (\textit{HD95}, menos sensible a picos aislados).
+            \item \textbf{BF-score:} coincidencia de bordes dentro de una tolerancia de 5 píxeles.
+        \end{itemize}
+        \item \textbf{Estimación clínica del CDR y clasificación:}
+        \begin{itemize}
+            \item \textbf{MAE y sesgo:} error absoluto medio del CDR frente al real y si tiende a agrandar o encoger la copa.
+            \item \textbf{Correlación $r$:} grado de relación lineal entre el CDR predicho y el real.
+            \item \textbf{ROC-AUC:} capacidad global del CDR para distinguir ojos sanos de glaucomas sin depender de un único umbral.
+        \end{itemize}
     \end{itemize}
 
 \section{Resultados comparativos y análisis cualitativo}
