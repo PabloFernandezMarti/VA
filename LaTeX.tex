@@ -612,6 +612,15 @@
         }
     \end{table}
 
+    La Figura~\ref{fig:dispersion_cdr} ilustra de forma visual la relación entre el CDR predicho y el real para las 50 imágenes (\texttt{dev} y \texttt{test}) junto con los umbrales de Youden de cada variante: en la Variante 1 casi todos los puntos caen ligeramente por debajo de la diagonal $y = x$ (subestimación sistemática pero bien ordenada), mientras que en la Variante 2 se agrupan centrados en torno a la diagonal ideal y el umbral $\tau_{\mathrm{V2}} = 0.568$ separa limpiamente ojos sanos de glaucomas.
+
+    \begin{figure}[H]
+        \centering
+        \includegraphics[width=\textwidth]{figuras_memoria/dispersion_cdr_v1_vs_v2.png}
+        \caption{Gráfico de dispersión del CDR predicho frente al CDR real (\textit{ground truth}) para la Variante 1 (izquierda) y la Variante 2 (derecha) sobre \texttt{dev} (círculos) y \texttt{test} (rombos). Los puntos por encima de la diagonal $y = x$ indican sobrestimación y los situados por debajo, subestimación.}
+        \label{fig:dispersion_cdr}
+    \end{figure}
+
     Las Figuras~\ref{fig:roc_v2} y~\ref{fig:confusion_v2} muestran las curvas ROC y las matrices de confusión detalladas de la variante principal (\texttt{main\_v2.py}) con el punto de operación $\tau_{\mathrm{V2}} = 0.568$ marcado en ambos conjuntos.
 
     \begin{figure}[H]
