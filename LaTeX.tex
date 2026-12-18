@@ -3,6 +3,7 @@
 \usepackage[spanish]{babel}
 \usepackage{float}
 \usepackage[a4paper, margin=2.5cm]{geometry}
+\usepackage[hidelinks]{hyperref}
 
 
 \title{Memoria VA}
@@ -56,7 +57,7 @@
 
     El glaucoma es una neuropatía óptica crónica y una de las principales causas de pérdida irreversible de visión. Debido a que en sus fases iniciales suele progresar sin síntomas evidentes, el cribado temprano mediante retinografías resulta fundamental para su diagnóstico y seguimiento. En la práctica clínica, uno de los indicadores biométricos más utilizados para evaluar el daño del nervio óptico es el \textit{Cup-to-Disc Ratio} (CDR) vertical, definido como el cociente entre la altura vertical de la copa óptica y la del disco óptico que la contiene. Un valor elevado de este cociente se asocia con un mayor riesgo de glaucoma.
   
-    En este contexto, el proyecto aborda el diseño, implementación y evaluación de un sistema de visión por computador en Python para la segmentación automática del disco óptico y la copa óptica en retinografías del conjunto de datos público REFUGE, formado por 50 imágenes RGB equilibradas entre ojos sanos y casos con glaucoma, acompañadas de sus correspondientes máscaras de referencia (\textit{ground truth}).
+    En este contexto, el proyecto aborda el diseño, implementación y evaluación de un sistema de visión por computador en Python para la segmentación automática del disco óptico y la copa óptica en retinografías del conjunto de datos público REFUGE~\cite{refuge_web,orlando2020,zang_zenodo}, formado por 50 imágenes RGB equilibradas entre ojos sanos y casos con glaucoma, acompañadas de sus correspondientes máscaras de referencia (\textit{ground truth}).
   
     De acuerdo con el planteamiento de la práctica, el trabajo se estructura en torno a cuatro objetivos principales:
     \begin{enumerate}
@@ -157,7 +158,7 @@
 
     \subsubsection{Segmentación del disco óptico}
 
-    La segmentación del disco se basa en el algoritmo de Otsu aplicado sobre el canal rojo (\textit{R}) dentro de la ROI, excluyendo únicamente los píxeles negros exteriores al ojo (máscara del campo de visión, \textit{FOV}). Sin embargo, al probar Otsu aparecieron dos problemas que llevaron a refinar esta fase.
+    La segmentación del disco se basa en el algoritmo de Otsu~\cite{otsu1979} aplicado sobre el canal rojo (\textit{R}) dentro de la ROI, excluyendo únicamente los píxeles negros exteriores al ojo (máscara del campo de visión, \textit{FOV}). Sin embargo, al probar Otsu aparecieron dos problemas que llevaron a refinar esta fase.
 
     \paragraph{Corrección de iluminación no uniforme.}
     En retinografías con un gradiente de luz fuerte de un lado al otro (como \texttt{g0004}, \texttt{n0205} o \texttt{n0148}), una mitad de la retina queda casi tan clara como el disco. Esto hace que el histograma de la ROI tenga tres zonas (retina oscura, retina clara y disco) y que Otsu binario acabe mezclando parte de la retina con el disco. Como la luz de la retina cambia de forma gradual por toda la imagen mientras que el disco es una zona pequeña y brillante, primero calculamos sobre el canal \textit{R} completo un mapa suave de cómo varía esa luz de fondo y se lo restamos a la imagen original. Así toda la retina queda con un brillo parecido y el disco destaca por sí solo. Para estimar dicho fondo se compararon dos técnicas:
@@ -185,10 +186,10 @@
     \end{figure}
 
     \paragraph{Techo por percentil superior en Otsu (y selección automática en la Variante 2).}
-    Incluso tras igualar la iluminación de fondo, en ojos con una copa muy amplia y muy brillante (frecuente en glaucoma) los píxeles más claros de la copa generan un pico muy alto en el histograma de la ROI. Ese pico arrastra hacia arriba el umbral de Otsu y provoca que el borde exterior del disco (\textit{rim} más oscuro) quede por debajo del corte, dejando el disco más pequeño de lo real. Para evitarlo, justo antes de calcular el umbral de Otsu se aplica un \textbf{techo por percentil superior}: los píxeles que superan ese percentil se recortan temporalmente al valor del techo únicamente para calcular el umbral (sin modificar la imagen real), evitando que los brillos extremos distorsionen el corte.
+    Incluso tras igualar la iluminación de fondo, en ojos con una copa muy amplia y muy brillante (frecuente en glaucoma) los píxeles más claros de la copa generan un pico muy alto en el histograma de la ROI. Ese pico arrastra hacia arriba el umbral de Otsu y provoca que el borde exterior del disco (\textit{rim} más oscuro) quede por debajo del corte, dejando el disco más pequeño de lo real. Para evitarlo, justo antes de calcular el umbral de Otsu se aplica un \textbf{techo por percentil superior}: los píxeles que superan ese percentil se recortan temporalmente al valor del techo únicamente para calcular el umbral (sin modificar la imagen real), evitando que los brillos extremos distorsionen el corte. Para explorar el efecto de este parámetro de forma rápida y sistemática sobre las 40 imágenes de desarrollo se crearon utilidades auxiliares de inspección visual (\texttt{comparar\_percentiles.py} y \texttt{mosaico\_dev.py}).
     \begin{itemize}
-        \item En la \textbf{Variante 1} se fija este techo en el percentil 90 ($P_{90}$).
-        \item En la \textbf{Variante 2}, como cada ojo tiene un tamaño de disco y un contraste distintos, el percentil se selecciona \textbf{de forma automática} para cada imagen: se prueban los percentiles candidatos de $P_{80}$ a $P_{96}$, se segmenta el disco y se ajusta su elipse de Hough en cada caso, y se escoge el percentil cuya máscara de Otsu encaja mejor (mayor IoU) con su propia elipse. Un percentil demasiado bajo desborda hacia la retina formando manchas irregulares y uno demasiado alto recorta el disco en trozos; el percentil adecuado produce una máscara limpia y ovalada que coincide casi por completo con su elipse.
+        \item En la \textbf{Variante 1} se fija este techo en el percentil 90 ($P_{90}$), lo que corrige por completo la subsegmentación en todos los casos con glaucoma de \texttt{dev} (todos pasan a superar $0.85$ de Dice en disco), aunque penaliza dos ojos sanos con retina clara alrededor del disco (\texttt{n0148} y \texttt{n0196}), donde el umbral desciende demasiado y la máscara desborda hacia la retina.
+        \item En la \textbf{Variante 2}, como cada ojo tiene un tamaño de disco y un contraste distintos, el percentil se selecciona \textbf{de forma automática} para cada imagen sin consultar nunca el \textit{ground truth}: se prueban los percentiles candidatos de $P_{80}$ a $P_{96}$ (paso 1), se segmenta el disco y se ajusta su elipse de Hough en cada caso, y se escoge el percentil cuya máscara de Otsu encaja mejor (mayor IoU) con su propia elipse. Un percentil demasiado bajo desborda hacia la retina formando manchas irregulares y uno demasiado alto recorta el disco en trozos; el percentil adecuado produce una máscara limpia y ovalada que coincide casi por completo con su elipse, rescatando tanto los glaucomas como los casos sanos problemáticos (\texttt{n0148} pasa de $0.457$ a $0.898$ de Dice en disco y \texttt{n0196} de $0.535$ a $0.846$).
     \end{itemize}
 
     \paragraph{Limpieza morfológica en cascada.}
@@ -335,7 +336,7 @@
 
     \subsubsection{Variante 2: segmentación de la copa por perfiles radiales RGB}
 
-    Manteniendo intacta toda la localización y segmentación del disco de la primera variante, se diseñó una segunda alternativa metodológica para la copa (\texttt{main\_v2.py}) que prescinde por completo de Otsu y evita depender de la mitad exterior del disco, donde se concentran los vasos. La idea parte de observar cómo cambia el color al avanzar en línea recta desde el centro del disco hacia el centro del ojo: en la copa, al ser más pálida, los canales \textit{R}, \textit{G} y \textit{B} son altos; en cambio, al salir al \textit{rim} anaranjado, el canal \textit{R} sigue siendo alto mientras que \textit{G} y \textit{B} descienden claramente hasta quedar en un nivel bajo y bastante constante antes del borde del disco. El procedimiento sigue cinco pasos sencillos:
+    Partiendo de la misma localización y del esquema de segmentación del disco (refinado en esta variante mediante la selección automática del techo por percentil entre $P_{80}$ y $P_{96}$), se diseñó una segunda alternativa metodológica para la copa (\texttt{main\_v2.py}) que prescinde por completo de Otsu y evita depender de la mitad exterior del disco, donde se concentran los vasos. La idea parte de observar cómo cambia el color al avanzar en línea recta desde el centro del disco hacia el centro del ojo: en la copa, al ser más pálida, los canales \textit{R}, \textit{G} y \textit{B} son altos; en cambio, al salir al \textit{rim} anaranjado, el canal \textit{R} sigue siendo alto mientras que \textit{G} y \textit{B} descienden claramente hasta quedar en un nivel bajo y bastante constante antes del borde del disco. El procedimiento sigue cinco pasos sencillos:
     \begin{enumerate}
         \item \textbf{Centro de referencia:} se fija el origen de los radios en el centro de la elipse del disco obtenida previamente a partir de la mitad limpia.
         \item \textbf{Muestreo de radios en la mitad limpia:} se lanzan 9 radios desde ese centro hacia el lado que mira al centro del ojo.
@@ -442,7 +443,7 @@
             \quad V1 — Glaucoma (20) & 0.742 (0.737) & 0.98 / 0.62 & 24.7 / 42.6 px & 0.0957 ($-0.090$) & --- \\
             \hline
             \textbf{V2 — Global (40)} & \textbf{0.829 (0.864)} & 0.90 / \textbf{0.81} & \textbf{14.9 / 26.6 px} & \textbf{0.0719} ($-0.015$) & 0.830 / \textbf{0.935} \\
-            \quad V2 — Normales (20) & \textbf{0.844 (0.869)} & 0.85 / \textbf{0.87} & \textbf{10.9 / 21.9 px} & \textbf{0.0625} ($+0.030$) & --- \\
+            \quad V2 — Normales (20) & \textbf{0.844 (0.868)} & 0.85 / \textbf{0.87} & \textbf{10.9 / 21.9 px} & \textbf{0.0625} ($+0.030$) & --- \\
             \quad V2 — Glaucoma (20) & \textbf{0.814 (0.854)} & 0.94 / \textbf{0.74} & \textbf{18.9 / 31.3 px} & \textbf{0.0813} ($-0.059$) & --- \\
             \hline
         \end{tabular}%
@@ -454,7 +455,7 @@
     La Figura~\ref{fig:cualitativo_dev} ilustra el comportamiento cualitativo sobre tres retinografías representativas de \texttt{dev} distintas al ejemplo base:
     \begin{itemize}
         \item En \texttt{n0349} (ojo normal), la Variante 2 ajusta con gran precisión tanto el disco (Dice $0.954$) como la copa ($0.929$), rescatando un caso en el que la Variante 1 se quedaba solo con el núcleo más brillante ($0.538$).
-        \item En \texttt{g0023} (glaucoma), la Variante 1 delimita casi a la perfección tanto el disco ($0.969$) como la copa ($0.931$), con un error de CDR de apenas $0.030$.
+        \item En \texttt{g0023} (glaucoma), la Variante 1 delimita casi a la perfección tanto el disco ($0.969$) como la copa ($0.931$), con un error de CDR de apenas $0.031$.
         \item En \texttt{g0004} (caso difícil con fuerte gradiente de iluminación), gracias a la corrección Gauss FOV y al techo automático por percentil el disco mejora sustancialmente hasta un Dice de $0.842$ (y la copa hasta $0.700$), frente a la fuerte subsegmentación que sufría con Otsu estándar.
     \end{itemize}
 
@@ -483,7 +484,7 @@
 
     En conjunto, aunque el techo automático por percentil ha reducido drásticamente la subsegmentación del disco en glaucoma (en \texttt{dev}, la Variante 2 logra un Dice de disco de $0.935$ en sanos y $0.922$ en glaucoma, y de copa de $0.844$ frente a $0.814$), los casos más exigentes siguen concentrándose en glaucomas avanzados. Por el carácter jerárquico del sistema, cualquier pequeño recorte en el disco se propaga en cascada a la copa y, además, cuando la excavación es muy grande y el anillo neuroretiniano (\textit{rim}) queda extremadamente fino, apenas existe una franja estable de \textit{rim} exterior como referencia para los perfiles radiales, lo que tiende a subestimar ligeramente las copas más extremas.
 
-    Para inspeccionar el ajuste a nivel de contorno, la Figura~\ref{fig:validacion_fronteras} muestra el mapa de error en píxeles de cada punto de la frontera predicha respecto al \textit{ground truth} en \texttt{g0021} con la Variante 2: el ajuste de Hough suaviza las irregularidades de Otsu en el disco (bajando el \textit{ASSD} de $9.5$ a $8.0$ px y el \textit{HD95} de $20.1$ a $14.2$ px) y la copa por perfiles radiales alcanza un error medio de apenas $2.5$ px (\textit{Dice} $= 0.964$).
+    Para inspeccionar el ajuste a nivel de contorno, la Figura~\ref{fig:validacion_fronteras} muestra el mapa de error en píxeles de cada punto de la frontera predicha respecto al \textit{ground truth} en \texttt{g0021} con la Variante 2: el ajuste de Hough suaviza las irregularidades de Otsu en el disco (bajando el \textit{ASSD} de $10.5$ a $8.6$ px y el \textit{HD95} de $23.2$ a $18.4$ px, con \textit{Dice} $= 0.932$) y la copa por perfiles radiales alcanza un error medio de $7.2$ px (\textit{Dice} $= 0.901$ y un error absoluto en CDR de apenas $0.021$).
 
     \begin{figure}[H]
         \centering
@@ -497,32 +498,53 @@
     \paragraph{Calibración del umbral diagnóstico mediante el índice de Youden.}
     Para traducir el CDR vertical continuo a una decisión binaria (\textit{Ojo sano} frente a \textit{Glaucoma}), en oftalmología suele citarse un valor orientativo de $\mathrm{CDR} \ge 0.60$. Sin embargo, aplicar un umbral fijo no resulta óptimo por dos motivos: la variabilidad anatómica real entre pacientes (en \texttt{dev} existen ojos sanos con CDR alto, como \texttt{n0230} con $0.644$, y casos de glaucoma por debajo de $0.60$) y el sesgo propio que introduce cada algoritmo de segmentación.
 
-    Para fijar el corte sin fuga de datos hacia el conjunto de prueba, el umbral $\tau$ se calibra exclusivamente sobre \texttt{dev} maximizando el índice de Youden sobre la curva ROC ($J(\tau) = \mathrm{Sensibilidad}(\tau) + \mathrm{Especificidad}(\tau) - 1$), que equilibra la detección de glaucomas y el descarte de ojos sanos. Para la Variante 2 este criterio selecciona el umbral $\tau = 0.5679$ ($J = 0.800$), que se congela y se aplica sin modificaciones sobre las 10 imágenes reservadas de \texttt{test}.
+    Para fijar el corte sin fuga de datos hacia el conjunto de prueba, el umbral $\tau$ se calibra exclusivamente sobre \texttt{dev} maximizando el índice de Youden~\cite{youden1950} sobre la curva ROC ($J(\tau) = \mathrm{Sensibilidad}(\tau) + \mathrm{Especificidad}(\tau) - 1$), que equilibra la detección de glaucomas y el descarte de ojos sanos. Para la \textbf{Variante 1} este criterio selecciona $\tau_{\mathrm{V1}} = 0.4295$ ($J = 0.750$), un corte sensiblemente inferior al valor clínico habitual debido al sesgo negativo en la estimación de la copa ($-0.095$); para la \textbf{Variante 2}, al estar prácticamente libre de sesgo ($-0.015$), el umbral óptimo sube a $\tau_{\mathrm{V2}} = 0.5679$ ($J = 0.800$). Ambos umbrales se congelan y se aplican sin modificaciones sobre las 10 imágenes reservadas de \texttt{test}.
 
-    \paragraph{Resultados en \texttt{dev} y validación final en \texttt{test} (Variante 2).}
-    Al evaluar la Variante 2 sobre \texttt{test} (5 ojos normales y 5 casos con glaucoma), la ROI contiene completamente el disco en las \textbf{10 de 10 imágenes} ($100\%$, error medio de centroide $48.9$ px, mediana $48.3$ px). En segmentación alcanza un Dice medio de \textbf{$0.952$} en disco (\textbf{mediana $0.955$}, \textit{ASSD} medio $7.1$ px) y de \textbf{$0.820$} en copa (\textbf{mediana $0.842$}, \textit{ASSD} medio $16.7$ px), con un \textit{MAE} de CDR de $0.0899$ (mediana $0.0735$). El hecho de que las métricas sobre \texttt{test} igualen e incluso mejoren las de \texttt{dev} confirma que el sistema generaliza bien y no sufre sobreajuste.
-
-    En cuanto a la clasificación binaria con el umbral congelado $\tau = 0.5679$ (Tabla~\ref{tab:clasificacion_v2}), en \texttt{dev} se alcanza una exactitud del \textbf{$90.0\%$} ($36/40$, con 17 verdaderos positivos, 19 verdaderos negativos, 1 falso positivo y 3 falsos negativos; \textit{ROC-AUC} $= 0.935$), mientras que en \texttt{test} se mantiene igualmente un \textbf{$90.0\%$ de exactitud} ($9/10$, detectando los 5 glaucomas sin ningún falso negativo y acertando 4 de los 5 ojos sanos; \textit{ROC-AUC} $= 0.800$), siendo el único error un falso positivo en \texttt{n0251}.
+    \paragraph{Validación de segmentación y clasificación en \texttt{test} (Variante 1 y Variante 2).}
+    Al evaluar sobre \texttt{test} (5 ojos normales y 5 casos con glaucoma), la etapa de localización común contiene completamente el disco en las \textbf{10 de 10 imágenes} ($100\%$, error medio de centroide $48.9$ px, mediana $48.3$ px). La Tabla~\ref{tab:resultados_test} compara el rendimiento de segmentación y CDR de ambas variantes sobre este conjunto independiente: la \textbf{Variante 2} vuelve a destacar en disco (Dice medio \textbf{$0.952$}, mediana $0.955$, \textit{ASSD} $7.1$ px frente a $0.924$ y $11.1$ px de la Variante 1) y en copa (Dice medio \textbf{$0.820$}, mediana $0.842$, \textit{ASSD} $16.7$ px frente a $0.715$ y $24.0$ px de la Variante 1). El hecho de que las métricas de ambas variantes sobre \texttt{test} igualen o superen las de \texttt{dev} confirma que el sistema generaliza bien y no sufre sobreajuste.
 
     \begin{table}[H]
         \centering
         \small
-        \setlength{\tabcolsep}{5pt}
-        \caption{Resultados de clasificación diagnóstica de la Variante 2 (\texttt{main\_v2.py}) con el umbral $\tau = 0.5679$ calibrado en \texttt{dev} y aplicado sobre \texttt{test}.}
-        \label{tab:clasificacion_v2}
+        \setlength{\tabcolsep}{4pt}
+        \caption{Resultados comparativos de segmentación y CDR de ambas variantes sobre el conjunto de prueba independiente (\texttt{test}, 10 imágenes). Se muestra media y, entre paréntesis, mediana.}
+        \label{tab:resultados_test}
         \resizebox{\textwidth}{!}{%
         \begin{tabular}{|l|c|c|c|c|c|}
             \hline
-            \textbf{Conjunto} & \textbf{VP / FN / VN / FP} & \textbf{Exactitud} & \textbf{Sensibilidad} & \textbf{Especificidad} & \textbf{ROC-AUC} \\
+            \textbf{Variante (\texttt{test})} & \textbf{Disco Dice} & \textbf{Disco ASSD / HD95} & \textbf{Copa Dice} & \textbf{Copa ASSD / HD95} & \textbf{CDR MAE (sesgo)} \\
             \hline
-            Desarrollo (\texttt{dev}, 40 imgs) & 17 / 3 / 19 / 1 & 90.0\% (36/40) & 85.0\% (17/20) & 95.0\% (19/20) & 0.935 \\
-            Prueba (\texttt{test}, 10 imgs) & 5 / 0 / 4 / 1 & 90.0\% (9/10) & 100.0\% (5/5) & 80.0\% (4/5) & 0.800 \\
+            \textbf{Variante 1 (\texttt{main\_v1.py})} & 0.924 (0.931) & 11.1 / 24.1 px & 0.715 (0.697) & 24.0 / 47.5 px & \textbf{0.0784} ($-0.031$) \\
+            \textbf{Variante 2 (\texttt{main\_v2.py})} & \textbf{0.952 (0.955)} & \textbf{7.1 / 15.9 px} & \textbf{0.820 (0.842)} & \textbf{16.7 / 31.0 px} & 0.0899 ($+0.036$) \\
             \hline
         \end{tabular}%
         }
     \end{table}
 
-    Las Figuras~\ref{fig:roc_v2} y~\ref{fig:confusion_v2} muestran las curvas ROC (con el punto de operación $\tau = 0.568$ marcado en ambos conjuntos) y las matrices de confusión detalladas.
+    En clasificación binaria (Tabla~\ref{tab:clasificacion_v2}), la \textbf{Variante 1} con $\tau_{\mathrm{V1}} = 0.4295$ alcanza una exactitud del $87.5\%$ ($35/40$, \textit{ROC-AUC} $= 0.927$) en \texttt{dev}, pero al congelar ese umbral tan bajo en \texttt{test} desciende al $70.0\%$ ($7/10$, con 3 falsos positivos en \texttt{n0163}, \texttt{n0237} y \texttt{n0251}) pese a obtener un \textit{ROC-AUC} de $0.960$; esto ocurre porque su sesgo negativo se reduce en \texttt{test} ($-0.031$ frente a $-0.095$ en \texttt{dev}), haciendo que el corte calibrado resulte demasiado agresivo. Por el contrario, la \textbf{Variante 2} con $\tau_{\mathrm{V2}} = 0.5679$ logra una exactitud del \textbf{$90.0\%$} tanto en \texttt{dev} ($36/40$, \textit{ROC-AUC} $= 0.935$) como en \texttt{test} ($9/10$, detectando los 5 glaucomas sin ningún falso negativo y acertando 4 de los 5 ojos sanos; \textit{ROC-AUC} $= 0.800$), siendo el único error un falso positivo en \texttt{n0251}.
+
+    \begin{table}[H]
+        \centering
+        \small
+        \setlength{\tabcolsep}{4pt}
+        \caption{Resultados de clasificación diagnóstica de ambas variantes con sus umbrales de Youden calibrados en \texttt{dev} ($\tau_{\mathrm{V1}} = 0.4295$ y $\tau_{\mathrm{V2}} = 0.5679$) y congelados sobre \texttt{test}.}
+        \label{tab:clasificacion_v2}
+        \resizebox{\textwidth}{!}{%
+        \begin{tabular}{|l|c|c|c|c|c|}
+            \hline
+            \textbf{Variante / Conjunto} & \textbf{VP / FN / VN / FP} & \textbf{Exactitud} & \textbf{Sensibilidad} & \textbf{Especificidad} & \textbf{ROC-AUC} \\
+            \hline
+            \textbf{V1} — Desarrollo (\texttt{dev}, 40) & 18 / 2 / 17 / 3 & 87.5\% (35/40) & 90.0\% (18/20) & 85.0\% (17/20) & 0.927 \\
+            \textbf{V1} — Prueba (\texttt{test}, 10) & 5 / 0 / 2 / 3 & 70.0\% (7/10) & 100.0\% (5/5) & 40.0\% (2/5) & \textbf{0.960} \\
+            \hline
+            \textbf{V2} — Desarrollo (\texttt{dev}, 40) & 17 / 3 / 19 / 1 & \textbf{90.0\% (36/40)} & 85.0\% (17/20) & \textbf{95.0\% (19/20)} & \textbf{0.935} \\
+            \textbf{V2} — Prueba (\texttt{test}, 10) & 5 / 0 / 4 / 1 & \textbf{90.0\% (9/10)} & \textbf{100.0\% (5/5)} & \textbf{80.0\% (4/5)} & 0.800 \\
+            \hline
+        \end{tabular}%
+        }
+    \end{table}
+
+    Las Figuras~\ref{fig:roc_v2} y~\ref{fig:confusion_v2} muestran las curvas ROC y las matrices de confusión detalladas de la variante principal (\texttt{main\_v2.py}) con el punto de operación $\tau_{\mathrm{V2}} = 0.568$ marcado en ambos conjuntos.
 
     \begin{figure}[H]
         \centering
@@ -537,5 +559,89 @@
         \caption{Matrices de confusión de la Variante 2 sobre \texttt{dev} (izquierda) y \texttt{test} (derecha) aplicando el umbral $\tau = 0.568$.}
         \label{fig:confusion_v2}
     \end{figure}
+
+\section{Conclusiones, problemas identificados y posibles mejoras}
+
+    \subsection{Conclusiones generales}
+
+    La descomposición del problema en cuatro etapas independientes (localización DoG normalizada al FOV, segmentación jerárquica del disco y la copa, cálculo del CDR vertical y evaluación cuantitativa estratificada) ha permitido diagnosticar con claridad el origen de cada error e iterar sobre soluciones fundamentadas en propiedades físicas y anatómicas de la retinografía. La evolución hacia la \textbf{Variante 2} (\texttt{main\_v2.py}), combinando la corrección de iluminación Gauss FOV, la selección automática del techo por percentil ($P_{80}$--$P_{96}$) guiada por el encaje IoU máscara--elipse y la detección de la copa mediante perfiles radiales RGB en la mitad limpia, ofrece el mejor equilibrio global: $100\%$ de discos localizados en la ROI, Dice medio de $0.929$ en \texttt{dev} y $0.952$ en \texttt{test} para el disco, Dice medio de $0.829$ en \texttt{dev} y $0.820$ en \texttt{test} para la copa, y una exactitud diagnóstica del $90.0\%$ tanto en desarrollo como en el conjunto de prueba independiente.
+
+    \subsection{Problemas y limitaciones identificados}
+
+    A partir del análisis cuantitativo y cualitativo de los peores casos se han identificado cuatro limitaciones principales:
+    \begin{enumerate}
+        \item \textbf{Glaucomas avanzados con \textit{rim} muy estrecho:} en excavaciones extremas (p. ej. \texttt{g0014}, \texttt{g0026} o \texttt{g0034}, con $\mathrm{CDR}_{\mathrm{GT}} > 0.77$), el anillo neuroretiniano exterior es tan delgado que la franja usada como referencia de \textit{rim} en los perfiles radiales ($0.78$--$0.92\,R_{\mathrm{disco}}$) llega a solaparse parcialmente con la copa, elevando el nivel base y subestimando ligeramente el radio de la copa (sesgo de $-0.059$ en los glaucomas de \texttt{dev}).
+        \item \textbf{Hipótesis de concentricidad y escalado uniforme en V2:} al construir la elipse de la copa como una versión concéntrica y escalada de la elipse del disco, se gana robustez frente a vasos y desplazamientos laterales, pero se pierde flexibilidad cuando la copa está desplazada respecto al centro del disco o tiene una relación de aspecto distinta; además, un reflejo claro en el \textit{rim} de la mitad muestreada puede inflar el radio mediano (como ocurre en el único falso positivo de \texttt{test}, \texttt{n0251}, donde $\mathrm{CDR}_{\mathrm{pred}} = 0.774$ frente a $0.488$).
+        \item \textbf{Coste computacional de la selección automática de percentiles:} evaluar exhaustivamente los 17 percentiles candidatos ($P_{80}$ a $P_{96}$) ejecutando la Transformada de Hough para cada uno resuelve el compromiso entre glaucomas y ojos sanos brillantes (\texttt{n0148}, \texttt{n0196}), pero multiplica el tiempo de cómputo de la etapa del disco frente a un percentil fijo.
+        \item \textbf{Límite intrínseco del CDR como único biomarcador:} incluso con una segmentación muy precisa, el solapamiento anatómico natural entre ojos sanos con excavación fisiológica grande (p. ej. \texttt{n0230}, $\mathrm{CDR}_{\mathrm{GT}} = 0.644$) y glaucomas iniciales con CDR moderado (p. ej. \texttt{g0008}, $\mathrm{CDR}_{\mathrm{GT}} = 0.461$) impone un techo a la separación alcanzable utilizando únicamente el CDR vertical.
+    \end{enumerate}
+
+    \subsection{Posibles mejoras futuras}
+
+    Con base en las limitaciones anteriores, se proponen las siguientes líneas de mejora razonadas:
+    \begin{itemize}
+        \item \textbf{Búsqueda de percentiles en dos etapas (gruesa--fina) con prefiltrado geométrico:} evaluar primero un paso grueso (p. ej. $P_{80}, P_{84}, P_{88}, P_{92}, P_{96}$) o descartar máscaras con solidez/circularidad muy baja antes de invocar Hough, y refinar solo alrededor del mejor candidato, reduciendo el tiempo de ejecución en torno a un $60$--$70\%$ sin pérdida de calidad.
+        \item \textbf{Ajuste elíptico libre a partir de los puntos radiales:} en lugar de restringir la copa a una copia concéntrica del disco, ajustar una elipse regularizada directamente sobre los puntos de transición detectados en los radios (con una penalización suave si el centro se aleja demasiado del centro del disco), capturando mejor copas excéntricas o más elongadas verticalmente.
+        \item \textbf{Referencia de \textit{rim} adaptativa y pistas vasculares:} combinar la información cromática radial con la detección de acodamientos vasculares (\textit{vessel kinking}) en el borde de la excavación y medir el grosor del anillo por cuadrantes (regla clínica \textit{ISNT}: Inferior $\ge$ Superior $\ge$ Nasal $\ge$ Temporal) para complementar al CDR en casos límite.
+        \item \textbf{Validación final en el conjunto privado:} ejecutar el protocolo congelado de \texttt{evaluar.py} (con $\tau_{\mathrm{V2}} = 0.5679$) sobre las 24 imágenes del conjunto privado proporcionadas antes de la defensa para comprobar la estabilidad de las métricas fuera del dataset público.
+    \end{itemize}
+
+\section{Declaración de uso de sistemas de Inteligencia Artificial}
+
+    En cumplimiento de la política de uso de sistemas de inteligencia artificial establecida en el enunciado de la práctica y conforme al modelo del \textbf{Anexo II de la Normativa sobre el uso de sistemas de Inteligencia Artificial en la actividad académica de la Universidade da Coruña (UDC)}, los autores realizan la siguiente declaración transparente sobre el empleo de herramientas de IA generativa durante la elaboración de este trabajo.
+
+    El diseño metodológico general, la selección y descarte razonado de técnicas de visión por computador, la experimentación iterativa guiada por el análisis de errores y las conclusiones técnicas corresponden íntegramente al trabajo propio de los autores. El uso de herramientas de IA generativa se ha limitado a tareas concretas de apoyo no sustanciales, debidamente auditadas y verificadas:
+
+    \begin{table}[H]
+        \centering
+        \small
+        \setlength{\tabcolsep}{6pt}
+        \caption{Declaración estructurada de uso de sistemas de IA (modelo Anexo II, Normativa de IA de la UDC).}
+        \label{tab:declaracion_ia}
+        \begin{tabular}{|p{0.27\textwidth}|p{0.68\textwidth}|}
+            \hline
+            \textbf{Campo (Anexo II UDC)} & \textbf{Detalle declarado} \\
+            \hline
+            \textbf{Herramientas / modelos y entorno de uso} & Asistentes basados en grandes modelos de lenguaje multimodales (Gemini / entorno agéntico Antigravity y Claude / Claude Code), utilizados desde cuentas personales no institucionales en entorno local de desarrollo. \\
+            \hline
+            \textbf{Fecha / periodo de uso} & Noviembre -- Diciembre de 2026, a lo largo de las fases de depuración, refactorización, evaluación y edición de la memoria. \\
+            \hline
+            \textbf{Partes de la actividad en las que se empleó} &
+            (1) Apoyo al aprendizaje y consulta sobre fórmulas de métricas de frontera (\textit{ASSD}, \textit{HD95}, \textit{BF-score}) e índice de Youden.
+            (2) Refactorización y limpieza de estilo de módulos auxiliares y de visualización (\texttt{auxiliares.py}, \texttt{visualizacion.py}, \texttt{metricas.py}).
+            (3) Creación de scripts auxiliares de evaluación por lotes y visualización rápida (\texttt{evaluar.py}, \texttt{comparar\_percentiles.py}, \texttt{mosaico\_dev.py}).
+            (4) Corrección ortotipográfica, revisión de coherencia numérica con los CSV y maquetación en \LaTeX{} de la memoria. \\
+            \hline
+            \textbf{Ejemplos de solicitudes (\textit{prompts}) relevantes} &
+            \textit{«Refactoriza el código manteniendo solo el flujo principal en \texttt{main} y separando funciones auxiliares y visualización.»} \newline
+            \textit{«Crea un script que muestre en una sola ventana las 40 ROI de \texttt{dev} con las elipses reales y predichas variando el percentil.»} \newline
+            \textit{«Explica qué diferencia existe entre estas dos métricas de frontera y mejora el formato de las tablas en consola.»} \newline
+            \textit{«Actualiza las tablas de métricas de \texttt{LaTeX.tex} con los nuevos resultados de \texttt{main\_v1} y \texttt{main\_v2}.»} \\
+            \hline
+            \textbf{Revisión humana y decisiones propias adoptadas} &
+            Todo el enfoque algorítmico (localización DoG sobre $(G+R)/2$, descarte de White Top-Hat, Hough de círculos y \texttt{skimage.hough\_ellipse}, guía simétrica del disco, preprocesado de copa sin venas ni rampa, perfiles radiales RGB a partir de las indicaciones del profesorado y selección automática de percentiles $P_{80}$--$P_{96}$ por IoU máscara--elipse) fue diseñado, probado y decidido por los autores. Cada cambio sugerido fue revisado línea a línea, simplificado manualmente eliminando salidas innecesarias y validado empíricamente sobre \texttt{dev} y \texttt{test}. \\
+            \hline
+            \textbf{Citas, referencias y compromiso de autoría} &
+            Se incluyen las referencias bibliográficas y del conjunto de datos empleadas en el apartado de Referencias al final del documento. Ambos autores declaran comprender al completo todo el código fuente y el contenido de esta memoria, asumiendo la responsabilidad íntegra del trabajo entregado y estando en disposición de justificar y defender todos sus detalles en la defensa presencial. \\
+            \hline
+        \end{tabular}
+    \end{table}
+
+\begin{thebibliography}{9}
+    \bibitem{refuge_web}
+    REFUGE: Retinal Fundus Glaucoma Challenge. Disponible en: \url{https://refuge.grand-challenge.org/details/}.
+
+    \bibitem{orlando2020}
+    J.~I. Orlando \textit{et al.}, ``REFUGE Challenge: A unified framework for evaluating automated methods for glaucoma assessment from fundus photographs'', \textit{Medical Image Analysis}, vol.~59, 101570, 2020.
+
+    \bibitem{zang_zenodo}
+    Zang \textit{et al.}, ``Diabetic Glaucoma (ORIGA, REFUGE, ACRIMA)'', Zenodo. Disponible en: \url{https://doi.org/10.5281/zenodo.10674884}.
+
+    \bibitem{otsu1979}
+    N.~Otsu, ``A Threshold Selection Method from Gray-Level Histograms'', \textit{IEEE Transactions on Systems, Man, and Cybernetics}, vol.~9, n.\textsuperscript{o}~1, pp.~62--66, 1979.
+
+    \bibitem{youden1950}
+    W.~J. Youden, ``Index for rating diagnostic tests'', \textit{Cancer}, vol.~3, n.\textsuperscript{o}~1, pp.~32--35, 1950.
+\end{thebibliography}
 
 \end{document}
