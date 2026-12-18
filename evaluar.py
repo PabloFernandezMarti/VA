@@ -245,7 +245,8 @@ def imprimirTablaResumen(filas, nombreConjunto, toleranciaPx, version="v1", clas
     errMedia, errDesv, errMed = resumirColumna(filas, "loc_error_px")
 
     imprimirSeccion(f"1. CONFIGURACION EVALUADA ({version.upper()}) - split='{nombreConjunto}' ({total} imagenes)", ancho=118)
-    print(f"  * Disco : Gauss FOV (sigma={v1.SIGMA_FONDO}) + Otsu R + Apertura ({v1.TAM_APERTURA}px) + limpiarBordes + Cierre ({v1.TAM_CIERRE}px) + comp. principal + Hough mitad limpia")
+    etqDiscoOtsu = "Otsu R" if version == "v1" else f"Otsu R (techo auto P{min(v2.PERCENTILES_CANDIDATOS)}-P{max(v2.PERCENTILES_CANDIDATOS)})"
+    print(f"  * Disco : Gauss FOV (sigma={v1.SIGMA_FONDO}) + {etqDiscoOtsu} + Apertura ({v1.TAM_APERTURA}px) + limpiarBordes + Cierre ({v1.TAM_CIERRE}px) + comp. principal + Hough mitad limpia")
     if version == "v1":
         print(
             f"  * Copa  : Canal {v1.CANAL_COPA} + Cierre grises ({v1.TAM_CIERRE_VASOS}px) + Sin rampa + "
@@ -307,16 +308,21 @@ def imprimirTablaResumen(filas, nombreConjunto, toleranciaPx, version="v1", clas
     for metodo, nombreMetodo in metodosCdr:
         maeMedia, maeDesv, maeMed = resumirColumna(filas, f"{metodo}_cdr_abs_error")
         sesgoMedio, _, _ = resumirColumna(filas, f"{metodo}_cdr_error")
+        cdrGt = np.array([fila["cdr_gt"] for fila in filas], dtype=np.float64)
+        cdrPred = np.array([fila[f"{metodo}_cdr_pred"] for fila in filas], dtype=np.float64)
+        validos = ~np.isnan(cdrGt) & ~np.isnan(cdrPred)
+        corrR = float(np.corrcoef(cdrGt[validos], cdrPred[validos])[0, 1]) if np.sum(validos) > 1 else np.nan
         filasCdr.append([
             nombreMetodo,
             f"{maeMedia:.4f} +- {maeDesv:.4f}",
             f"{maeMed:.4f}",
             f"{sesgoMedio:+.4f}",
+            f"{corrR:.3f}",
         ])
     imprimirTabla(
-        ["Metodo", "MAE (Media +- Desv.)", "MAE (Mediana)", "Sesgo medio"],
+        ["Metodo", "MAE (Media +- Desv.)", "MAE (Mediana)", "Sesgo medio", "Pearson r"],
         filasCdr,
-        alineaciones=["<", ">", ">", ">"],
+        alineaciones=["<", ">", ">", ">", ">"],
     )
 
     imprimirSeccion("5. 5 PEORES IMAGENES (POR ASSD)", ancho=118)

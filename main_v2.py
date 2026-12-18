@@ -26,7 +26,7 @@ CARPETA_MASCARAS = "./VA_P2_Public_Dataset/Masks"
 RUTA_INDEX = "./VA_P2_Public_Dataset/index.json"
 CARPETA_SALIDA = "ejecuciones"
 ETIQUETA_METODO = "v2_copa_perfiles_radiales_rgb"
-UMBRAL_CDR_GLAUCOMA = 0.5724
+UMBRAL_CDR_GLAUCOMA = 0.5679
 
 ESPEJO_HORIZONTAL = False
 SIGMA_GAUSS = 50
@@ -35,7 +35,6 @@ UMBRAL_FOV = 10
 TAM_ROI = 600
 TAM_APERTURA = 15
 TAM_CIERRE = 50
-PERCENTIL_TECHO_DISCO = 90    # Techo en percentil superior antes de Otsu para nivelar copas muy brillantes
 PERCENTILES_CANDIDATOS = range(80, 97, 1)  # Percentiles techo que se prueban (P80 a P96; range no incluye el final)
 TOLERANCIA_FRONTERA_PX = 5.0
 
@@ -47,12 +46,12 @@ FRACCION_SALTO_RIM = 0.30
 
 
 '''Segmenta el disco en el canal R corregido y ajusta su elipse con Hough en la mitad limpia.'''
-def segmentarYajustarDisco(roiR, tamApertura=TAM_APERTURA, tamCierre=TAM_CIERRE, centroRoi=None, roiFov=None, usarMitadDerecha=True, percentilTechoDisco=PERCENTIL_TECHO_DISCO):
+def segmentarYajustarDisco(roiR, tamApertura=TAM_APERTURA, tamCierre=TAM_CIERRE, centroRoi=None, roiFov=None, usarMitadDerecha=True, percentilTechoDisco=None):
     kernelApertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tamApertura, tamApertura))
     kernelCierre = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tamCierre, tamCierre))
     mascaraValidaR = roiFov if roiFov is not None else (roiR > UMBRAL_FOV)
 
-    # Umbralizacion Otsu (con techo superior P90) y limpieza morfologica en cascada
+    # Umbralizacion Otsu (con techo superior por percentil si se indica) y limpieza morfologica en cascada
     umbralR = calcularUmbralOtsu(roiR, mascaraValidaR, percentilTecho=percentilTechoDisco)
     mascaraR = ((roiR > umbralR) & mascaraValidaR).astype(np.uint8)
     aperturaRSinLimpiar = cv2.morphologyEx(mascaraR, cv2.MORPH_OPEN, kernelApertura)

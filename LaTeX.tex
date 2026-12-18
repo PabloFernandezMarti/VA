@@ -110,7 +110,7 @@
 
     En cuanto a los canales, se observó que usar solo \textit{G} o la media $(G + B) / 2$ fallaba de forma severa en imágenes con un halo verdoso-azulado muy brillante. La combinación adoptada, $(G + R) / 2$, exige brillo simultáneo en rojo y verde (tonalidad amarillo-naranja propia del disco óptico), rechazando tanto halos verdoso-azulados como zonas rojizas difusas de la retina.
 
-    Inicialmente se buscó el máximo tras aplicar un único suavizado Gaussiano intenso ($\sigma = 50$) sobre $(G + R) / 2$, lo que ya ofrecía muy buenos resultados (Figura~\ref{fig:loc_n0230}). Sin embargo, se observó que en retinografías con un reflejo amplio y difuso sobre la retina, esa gran meseta luminosa podía superar en intensidad al propio disco. Para evitarlo, la localización definitiva sustituye el suavizado simple por una \textbf{Diferencia de Gaussianas (DoG) normalizada al FOV}: sobre $(G + R) / 2$ se resta un desenfoque muy amplio ($\sigma = 150$, que capta las grandes mesetas de luz) al desenfoque a escala del disco ($\sigma = 50$), descartando además un margen interior de 60 píxeles junto al borde del ojo. De este modo los reflejos extensos se cancelan entre sí y únicamente sobresale el pico compacto del disco óptico (Figura~\ref{fig:fallo_g0016}).
+    Inicialmente se buscó el máximo tras aplicar un único suavizado Gaussiano intenso ($\sigma = 50$) sobre $(G + R) / 2$, lo que ya ofrecía muy buenos resultados. Sin embargo, se observó que en retinografías con un reflejo amplio y difuso sobre la retina, esa gran meseta luminosa podía superar en intensidad al propio disco. Para evitarlo, la localización definitiva sustituye el suavizado simple por una \textbf{Diferencia de Gaussianas (DoG) normalizada al FOV}: sobre $(G + R) / 2$ se resta un desenfoque muy amplio ($\sigma = 150$, que capta las grandes mesetas de luz) al desenfoque a escala del disco ($\sigma = 50$), descartando además un margen interior de 60 píxeles junto al borde del ojo. De este modo los reflejos extensos se cancelan entre sí y únicamente sobresale el pico compacto del disco óptico (Figuras~\ref{fig:loc_n0230} y~\ref{fig:fallo_g0016}).
 
     \begin{figure}[H]
         \centering
@@ -233,7 +233,7 @@
         \item \textbf{Eliminación de la rampa lineal de brillo:} debido a la curvatura del ojo y a que la luz no llega por igual a toda la superficie, un lado del disco suele aparecer progresivamente más iluminado que el otro. Para compensarlo, estimamos esa inclinación de brillo dentro del disco y la restamos, dejando ambos lados al mismo nivel base antes de aplicar Otsu.
     \end{enumerate}
 
-    Finalmente, sobre la máscara binaria de la copa obtenida por Otsu se aplica la misma limpieza morfológica que en el disco (apertura, limpieza de bordes protegiendo el centro y selección de la componente principal). Además, se incorpora la envolvente convexa (\textit{Convex Hull}) de la copa recortada al interior del disco. Como la copa anatómica es siempre convexa, cualquier mordida profunda hacia dentro es provocada por los vasos, y envolver la máscara rellena esas concavidades antes de pasar el contorno a Hough (Figura~\ref{fig:copa_v1}).
+    Finalmente, sobre la máscara binaria de la copa obtenida por Otsu se aplica apertura y limpieza de bordes protegiendo el centro, y a continuación se calcula directamente la envolvente convexa (\textit{Convex Hull}) recortada al interior del disco (sin seleccionar una única componente principal antes, para que la envolvente vuelva a unir fragmentos de la copa partidos por una vena). Como la copa anatómica es siempre convexa, envolver la máscara rellena esas muescas y concavidades antes de pasar el contorno a Hough (Figura~\ref{fig:copa_v1}).
 
     \begin{figure}[H]
         \centering
@@ -266,7 +266,7 @@
     En lugar de aplicar un detector de bordes en escala de grises como Canny, que requiere ajustar varios umbrales y detecta numerosos bordes falsos procedentes de las venas y la textura de la retina, el contorno de un píxel de grosor se obtiene directamente sobre las máscaras binarias limpias mediante una resta morfológica sencilla (la máscara original menos su erosión con un elemento estructurante $3 \times 3$). De este modo se garantiza un contorno limpio, cerrado y sin ruido interno.
 
     \paragraph{Hough para elipses frente a alternativas descartadas.}
-    Como primera opción se evaluó la Transformada de Hough para círculos, pero se descartó porque tanto el disco como la copa suelen presentar una forma ligeramente ovalada e inclinada, lo que introducía error al estimar la copa y el CDR. Además, mantener Hough para círculos resultaba redundante, ya que la Transformada de Hough para elipses cubre también ese caso particular al ser capaz de generar círculos cuando ambos semiejes coinciden. Por ello se adoptó una implementación de la Transformada de Hough para elipses que evalúa pares de puntos de borde como extremos candidatos del eje mayor y acumula votos para el semieje menor. También se comparó frente a la función equivalente de \texttt{scikit-image} (\texttt{hough\_ellipse}), que resultó más lenta y propensa a elipses degeneradas en copas pequeñas.
+    Como primera opción se evaluó la Transformada de Hough para círculos, pero se descartó porque tanto el disco como la copa suelen presentar una forma ligeramente ovalada e inclinada, lo que introducía error al estimar la copa y el CDR. Además, mantener Hough para círculos resultaba redundante, ya que la Transformada de Hough para elipses cubre también ese caso particular al ser capaz de generar círculos cuando ambos semiejes coinciden. Por ello se adoptó una implementación de la Transformada de Hough para elipses~\cite{xie2002} que evalúa pares de puntos de borde como extremos candidatos del eje mayor y acumula votos para el semieje menor. También se comparó frente a la función equivalente de \texttt{scikit-image} (\texttt{hough\_ellipse}), que resultó más lenta y propensa a elipses degeneradas en copas pequeñas.
 
     \paragraph{Estrategia diferenciada para disco y copa.}
     El ajuste de elipses no se aplica exactamente igual en ambas estructuras debido a sus diferencias anatómicas:
@@ -569,7 +569,7 @@
     Para fijar el corte sin fuga de datos hacia el conjunto de prueba, el umbral $\tau$ se calibra exclusivamente sobre \texttt{dev} maximizando el índice de Youden~\cite{youden1950} sobre la curva ROC ($J(\tau) = \mathrm{Sensibilidad}(\tau) + \mathrm{Especificidad}(\tau) - 1$), que equilibra la detección de glaucomas y el descarte de ojos sanos. Para la \textbf{Variante 1} este criterio selecciona $\tau_{\mathrm{V1}} = 0.4701$ ($J = 0.750$), un corte inferior al valor clínico habitual debido al sesgo negativo en la estimación de la copa ($-0.069$); para la \textbf{Variante 2}, al estar prácticamente libre de sesgo ($-0.015$), el umbral óptimo sube a $\tau_{\mathrm{V2}} = 0.5679$ ($J = 0.800$). Ambos umbrales se congelan y se aplican sin modificaciones sobre las 10 imágenes reservadas de \texttt{test}.
 
     \paragraph{Validación de segmentación y clasificación en \texttt{test} (Variante 1 y Variante 2).}
-    Al evaluar sobre \texttt{test} (5 ojos normales y 5 casos con glaucoma), la etapa de localización común contiene completamente el disco en las \textbf{10 de 10 imágenes} ($100\%$, error medio de centroide $48.9$ px, mediana $48.3$ px). La Tabla~\ref{tab:resultados_test} compara el rendimiento de segmentación y CDR de ambas variantes sobre este conjunto independiente: la \textbf{Variante 2} vuelve a destacar en disco (Dice medio \textbf{$0.952$}, mediana $0.955$, \textit{ASSD} $7.1$ px frente a $0.887$ y $16.4$ px de la Variante 1) y en copa (Dice medio \textbf{$0.820$}, mediana $0.842$, \textit{ASSD} $16.7$ px frente a $0.685$ y $26.3$ px de la Variante 1). El hecho de que las métricas de ambas variantes sobre \texttt{test} igualen o superen las de \texttt{dev} confirma que el sistema generaliza bien y no sufre sobreajuste.
+    Al evaluar sobre \texttt{test} (5 ojos normales y 5 casos con glaucoma), la etapa de localización común contiene completamente el disco en las \textbf{10 de 10 imágenes} ($100\%$, error medio de centroide $48.9$ px, mediana $48.3$ px). La Tabla~\ref{tab:resultados_test} compara el rendimiento de segmentación y CDR de ambas variantes sobre este conjunto independiente: la \textbf{Variante 2} vuelve a destacar en disco (Dice medio \textbf{$0.952$}, mediana $0.955$, \textit{ASSD} $7.1$ px frente a $0.887$ y $16.4$ px de la Variante 1) y en copa (Dice medio \textbf{$0.820$}, mediana $0.842$, \textit{ASSD} $16.7$ px frente a $0.685$ y $26.3$ px de la Variante 1). El hecho de que las métricas de ambas variantes sobre \texttt{test} se mantengan en un rango muy similar al de \texttt{dev} (superándolo incluso en la segmentación del disco) confirma que el sistema generaliza bien y no sufre sobreajuste.
 
     \begin{table}[H]
         \centering
@@ -612,7 +612,7 @@
         }
     \end{table}
 
-    La Figura~\ref{fig:dispersion_cdr} ilustra de forma visual la relación entre el CDR predicho y el real para las 50 imágenes (\texttt{dev} y \texttt{test}) junto con los umbrales de Youden de cada variante: en la Variante 1 casi todos los puntos caen ligeramente por debajo de la diagonal $y = x$ (subestimación sistemática pero bien ordenada), mientras que en la Variante 2 se agrupan centrados en torno a la diagonal ideal y el umbral $\tau_{\mathrm{V2}} = 0.568$ separa limpiamente ojos sanos de glaucomas.
+    La Figura~\ref{fig:dispersion_cdr} ilustra de forma visual la relación entre el CDR predicho y el real para las 50 imágenes (\texttt{dev} y \texttt{test}, generada a partir de los CSV exportados por \texttt{evaluar.py}) junto con los umbrales de Youden de cada variante: en la Variante 1 casi todos los puntos caen ligeramente por debajo de la diagonal $y = x$ (subestimación sistemática pero bien ordenada), mientras que en la Variante 2 se agrupan centrados en torno a la diagonal ideal y el umbral $\tau_{\mathrm{V2}} = 0.568$ separa mayoritariamente ojos sanos de glaucomas ($90.0\%$ de exactitud en ambos conjuntos).
 
     \begin{figure}[H]
         \centering
@@ -660,7 +660,7 @@
         \item \textbf{Búsqueda de percentiles en dos etapas (gruesa--fina) con prefiltrado geométrico:} evaluar primero un paso grueso (p. ej. $P_{80}, P_{84}, P_{88}, P_{92}, P_{96}$) o descartar máscaras con solidez/circularidad muy baja antes de invocar Hough, y refinar solo alrededor del mejor candidato, reduciendo el tiempo de ejecución en torno a un $60$--$70\%$ sin pérdida de calidad.
         \item \textbf{Ajuste elíptico libre a partir de los puntos radiales:} en lugar de restringir la copa a una copia concéntrica del disco, ajustar una elipse regularizada directamente sobre los puntos de transición detectados en los radios (con una penalización suave si el centro se aleja demasiado del centro del disco), capturando mejor copas excéntricas o más elongadas verticalmente.
         \item \textbf{Referencia de \textit{rim} adaptativa y pistas vasculares:} combinar la información cromática radial con la detección de acodamientos vasculares (\textit{vessel kinking}) en el borde de la excavación y medir el grosor del anillo por cuadrantes (regla clínica \textit{ISNT}: Inferior $\ge$ Superior $\ge$ Nasal $\ge$ Temporal) para complementar al CDR en casos límite.
-        \item \textbf{Validación final en el conjunto privado:} ejecutar el protocolo congelado de \texttt{evaluar.py} (con $\tau_{\mathrm{V2}} = 0.5679$) sobre las 24 imágenes del conjunto privado proporcionadas antes de la defensa para comprobar la estabilidad de las métricas fuera del dataset público.
+        \item \textbf{Validación final en el conjunto privado:} adaptar \texttt{evaluar.py} para ejecutar el protocolo congelado (con $\tau_{\mathrm{V2}} = 0.5679$) sobre las 24 imágenes del conjunto privado proporcionadas antes de la defensa y comprobar la estabilidad de las métricas fuera del dataset público.
     \end{itemize}
 
 \section{Declaración de uso de sistemas de Inteligencia Artificial}
@@ -686,7 +686,7 @@
             \textbf{Partes de la actividad en las que se empleó} &
             (1) Apoyo al aprendizaje y consulta sobre fórmulas de métricas de frontera (\textit{ASSD}, \textit{HD95}, \textit{BF-score}) e índice de Youden.
             (2) Refactorización y limpieza de estilo de módulos auxiliares y de visualización (\texttt{auxiliares.py}, \texttt{visualizacion.py}, \texttt{metricas.py}).
-            (3) Creación de scripts auxiliares de evaluación por lotes y visualización rápida (\texttt{evaluar.py}, \texttt{comparar\_percentiles.py}, \texttt{mosaico\_dev.py}).
+            (3) Creación de scripts de evaluación por lotes (\texttt{evaluar.py}) y utilidades auxiliares de visualización rápida durante el desarrollo (\texttt{comparar\_percentiles.py}, \texttt{mosaico\_dev.py}, no incluidos en la entrega).
             (4) Corrección ortotipográfica, revisión de coherencia numérica con los CSV y maquetación en \LaTeX{} de la memoria. \\
             \hline
             \textbf{Ejemplos de solicitudes (\textit{prompts}) relevantes} &
@@ -719,6 +719,9 @@
 
     \bibitem{youden1950}
     W.~J. Youden, ``Index for rating diagnostic tests'', \textit{Cancer}, vol.~3, n.\textsuperscript{o}~1, pp.~32--35, 1950.
+
+    \bibitem{xie2002}
+    Y.~Xie y Q.~Ji, ``A new efficient ellipse detection method'', \textit{Proceedings of the 16th International Conference on Pattern Recognition (ICPR)}, vol.~2, pp.~957--960, 2002.
 \end{thebibliography}
 
 \end{document}
