@@ -1,2 +1,18 @@
 __pycache__/
 *.py[cod]
+
+# Archivos temporales de compilacion de LaTeX
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.lof
+*.log
+*.lot
+*.nav
+*.out
+*.snm
+*.synctex.gz
+*.toc
+*.vrb

@@ -27,7 +27,7 @@ CARPETA_MASCARAS = "./VA_P2_Public_Dataset/Masks"
 RUTA_INDEX = "./VA_P2_Public_Dataset/index.json"
 CARPETA_SALIDA = "ejecuciones"
 ETIQUETA_METODO = "v1_otsu_convex_hull_hough"
-UMBRAL_CDR_GLAUCOMA = 0.5100
+UMBRAL_CDR_GLAUCOMA = 0.4701
 
 ESPEJO_HORIZONTAL = False
 SIGMA_GAUSS = 50
@@ -36,7 +36,6 @@ UMBRAL_FOV = 10
 TAM_ROI = 600
 TAM_APERTURA = 15
 TAM_CIERRE = 50
-PERCENTIL_TECHO_DISCO = 90    # Techo en percentil superior antes de Otsu para nivelar copas muy brillantes
 TOLERANCIA_FRONTERA_PX = 5.0
 
 # Parametros especificos para la segmentacion de la copa en V1
@@ -48,13 +47,13 @@ SIGMA_CENTRO_COPA = 0.25
 '''Segmenta primero el disco en el canal R corregido y despues la copa dentro de ese disco.'''
 def segmentarOtsuDosEtapas(roiR, roiG, roiB, tamApertura=TAM_APERTURA, tamCierre=TAM_CIERRE,
                            centroRoi=None, roiFov=None, canalCopa=CANAL_COPA,
-                           tamCierreVasos=TAM_CIERRE_VASOS, percentilTechoDisco=PERCENTIL_TECHO_DISCO):
+                           tamCierreVasos=TAM_CIERRE_VASOS):
     kernelApertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tamApertura, tamApertura))
     kernelCierre = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tamCierre, tamCierre))
     mascaraValidaR = roiFov if roiFov is not None else (roiR > UMBRAL_FOV)
 
-    # Etapa 1 (Disco): Otsu con techo superior (P90) -> apertura -> limpiar bordes -> cierre -> componente principal
-    umbralR = calcularUmbralOtsu(roiR, mascaraValidaR, percentilTecho=percentilTechoDisco)
+    # Etapa 1 (Disco): Otsu -> apertura -> limpiar bordes -> cierre -> componente principal
+    umbralR = calcularUmbralOtsu(roiR, mascaraValidaR)
     mascaraR = ((roiR > umbralR) & mascaraValidaR).astype(np.uint8)
     aperturaRSinLimpiar = cv2.morphologyEx(mascaraR, cv2.MORPH_OPEN, kernelApertura)
     aperturaR = limpiarBordes(aperturaRSinLimpiar, centroRoi=centroRoi)
@@ -134,7 +133,7 @@ def imprimirResumen(nombreImg, loc, otsu, hough, metricasLoc, metricasOtsu, metr
     imprimirSeccion(f"1. OPERACIONES APLICADAS - Imagen: {nombreImg}")
     print(f"  * Preprocesado global : Espejo horizontal = {ESPEJO_HORIZONTAL} | Correccion fondo R = Gauss FOV (sigma={SIGMA_FONDO}, umbral FOV={UMBRAL_FOV})")
     print(f"  * Localizacion y ROI  : Maximo DoG en (G+R)/2 (sigma={SIGMA_GAUSS}-{SIGMA_FONDO}) | Recorte ROI = {TAM_ROI}x{TAM_ROI} px")
-    print(f"  * Segmentacion Disco  : Otsu R corr. (techo P{PERCENTIL_TECHO_DISCO}) -> Apertura ({TAM_APERTURA}px) -> limpiarBordes -> Cierre ({TAM_CIERRE}px) -> componentePrincipal")
+    print(f"  * Segmentacion Disco  : Otsu en R corregido (FOV) -> Apertura ({TAM_APERTURA}px) -> limpiarBordes -> Cierre ({TAM_CIERRE}px) -> componentePrincipal")
     print(
         f"  * Preprocesado Copa   : Canal = {CANAL_COPA} | Cierre grises sin venas = {TAM_CIERRE_VASOS}px | "
         f"Sin rampa lineal | Convex Hull sobre apertura"
@@ -254,7 +253,6 @@ def main():
         centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"],
         canalCopa=CANAL_COPA,
         tamCierreVasos=TAM_CIERRE_VASOS,
-        percentilTechoDisco=PERCENTIL_TECHO_DISCO,
     )
 
     # Paso 3: extraccion de contornos y ajuste de elipses por Hough

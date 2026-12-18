@@ -44,7 +44,6 @@ def evaluarImagen(idImagen, version="v1", espejo=False, toleranciaPx=v1.TOLERANC
             loc["roi_r"], loc["roi_g"], loc["roi_b"], v1.TAM_APERTURA, v1.TAM_CIERRE,
             centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"],
             canalCopa=v1.CANAL_COPA, tamCierreVasos=v1.TAM_CIERRE_VASOS,
-            percentilTechoDisco=v1.PERCENTIL_TECHO_DISCO,
         )
         usarMitadDerecha = loc["centro"][0] < (imgRgb.shape[1] // 2)
         hough = v1.ajustarHough(
