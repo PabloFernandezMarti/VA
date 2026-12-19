@@ -278,28 +278,28 @@
         \centering
         \begin{minipage}{0.23\textwidth}
             \centering
-            \includegraphics[width=\linewidth]{figuras_memoria/g0021_disco_borde_completo.png}
+            \includegraphics[width=\linewidth]{figuras_memoria/g0009_disco_borde_completo.png}
             \par\smallskip\small (a) Borde completo
         \end{minipage}
         \hfill
         \begin{minipage}{0.23\textwidth}
             \centering
-            \includegraphics[width=\linewidth]{figuras_memoria/g0021_disco_mitad_limpia.png}
+            \includegraphics[width=\linewidth]{figuras_memoria/g0009_disco_mitad_limpia.png}
             \par\smallskip\small (b) Mitad limpia
         \end{minipage}
         \hfill
         \begin{minipage}{0.23\textwidth}
             \centering
-            \includegraphics[width=\linewidth]{figuras_memoria/g0021_disco_espejo.png}
+            \includegraphics[width=\linewidth]{figuras_memoria/g0009_disco_espejo.png}
             \par\smallskip\small (c) Guía reflejada
         \end{minipage}
         \hfill
         \begin{minipage}{0.23\textwidth}
             \centering
-            \includegraphics[width=\linewidth]{figuras_memoria/g0021_disco_mascara_hough.png}
+            \includegraphics[width=\linewidth]{figuras_memoria/g0009_disco_mascara_hough.png}
             \par\smallskip\small (d) Máscara Hough
         \end{minipage}
-        \caption{Proceso de construcción de la guía simétrica del disco en \texttt{g0021}: contorno binario de 1 píxel, selección de la mitad orientada al centro del ojo, reflejo simétrico y máscara final tras Hough.}
+        \caption{Proceso de construcción de la guía simétrica del disco en \texttt{g0009}: contorno binario de 1 píxel (con muesca en el lado izquierdo), selección de la mitad limpia orientada al centro del ojo, reflejo simétrico y máscara final tras Hough.}
         \label{fig:espejo_disco}
     \end{figure}
 
@@ -311,22 +311,22 @@
         \centering
         \begin{minipage}{0.24\textwidth}
             \centering
-            \includegraphics[width=\linewidth]{figuras_memoria/g0021_hough_disco.png}
+            \includegraphics[width=\linewidth]{figuras_memoria/g0009_hough_disco.png}
             \par\smallskip\small (a) Guía + Elipse Disco
         \end{minipage}
         \hspace{0.03\textwidth}
         \begin{minipage}{0.24\textwidth}
             \centering
-            \includegraphics[width=\linewidth]{figuras_memoria/g0021_hough_copa.png}
+            \includegraphics[width=\linewidth]{figuras_memoria/g0009_hough_copa.png}
             \par\smallskip\small (b) Contorno + Elipse Copa
         \end{minipage}
         \hspace{0.03\textwidth}
         \begin{minipage}{0.24\textwidth}
             \centering
-            \includegraphics[width=\linewidth]{figuras_memoria/g0021_v1_vs_gt.png}
+            \includegraphics[width=\linewidth]{figuras_memoria/g0009_v1_vs_gt.png}
             \par\smallskip\small (c) Elipses V1 frente a GT
         \end{minipage}
-        \caption{Ajuste de elipses mediante Transformada de Hough (Variante 1) y comparación frente al \textit{ground truth} en \texttt{g0021}.}
+        \caption{Ajuste de elipses mediante Transformada de Hough (Variante 1) y comparación frente al \textit{ground truth} en \texttt{g0009}.}
         \label{fig:hough_v1}
     \end{figure}
 
@@ -504,8 +504,8 @@
 
     La Figura~\ref{fig:cualitativo_dev} ilustra el comportamiento cualitativo sobre tres retinografías representativas de \texttt{dev} distintas al ejemplo base:
     \begin{itemize}
-        \item En \texttt{n0349} (ojo normal), la Variante 2 ajusta con gran precisión tanto el disco (Dice $0.954$) como la copa ($0.929$), rescatando un caso en el que la Variante 1 se quedaba solo con el núcleo más brillante ($0.559$).
-        \item En \texttt{g0023} (glaucoma), la Variante 1 delimita casi a la perfección tanto el disco ($0.959$) como la copa ($0.932$), con un error de CDR de apenas $0.031$.
+        \item En \texttt{n0022} (ojo normal), la Variante 2 ajusta con gran precisión tanto el disco (Dice $0.944$) como la copa ($0.933$), mejorando claramente a la Variante 1, donde tanto el disco ($0.802$) como la copa ($0.783$) quedaban recortados hacia el lado más claro.
+        \item En \texttt{g0008} (glaucoma), los casos que ya funcionaban bien en la Variante 1 (disco $0.949$ y copa $0.854$) mantienen un rendimiento igual de sólido en la Variante 2 (disco $0.941$ y copa $0.892$, incluso mejorando el solapamiento de la copa).
         \item En \texttt{g0004} (caso difícil con fuerte gradiente de iluminación), gracias a la corrección Gauss FOV y al techo automático por percentil el disco mejora sustancialmente hasta un Dice de $0.842$ (y la copa hasta $0.700$), frente a la fuerte subsegmentación que sufría con Otsu estándar.
     \end{itemize}
 
@@ -513,14 +513,14 @@
         \centering
         \begin{minipage}{0.28\textwidth}
             \centering
-            \includegraphics[width=\linewidth]{figuras_memoria/cual_n0349_v1.png}
-            \par\smallskip\small (a) \texttt{n0349} — V1 (Copa $0.559$)
+            \includegraphics[width=\linewidth]{figuras_memoria/cual_n0022_v1.png}
+            \par\smallskip\small (a) \texttt{n0022} — V1 (Copa $0.783$)
         \end{minipage}
         \hspace{0.03\textwidth}
         \begin{minipage}{0.28\textwidth}
             \centering
-            \includegraphics[width=\linewidth]{figuras_memoria/cual_g0023_v1.png}
-            \par\smallskip\small (b) \texttt{g0023} — V1 (Copa $0.932$)
+            \includegraphics[width=\linewidth]{figuras_memoria/cual_g0008_v1.png}
+            \par\smallskip\small (b) \texttt{g0008} — V1 (Copa $0.854$)
         \end{minipage}
         \hspace{0.03\textwidth}
         \begin{minipage}{0.28\textwidth}
@@ -531,14 +531,14 @@
         \par\medskip
         \begin{minipage}{0.28\textwidth}
             \centering
-            \includegraphics[width=\linewidth]{figuras_memoria/cual_n0349_v2.png}
-            \par\smallskip\small (d) \texttt{n0349} — V2 (Copa $0.929$)
+            \includegraphics[width=\linewidth]{figuras_memoria/cual_n0022_v2.png}
+            \par\smallskip\small (d) \texttt{n0022} — V2 (Copa $0.933$)
         \end{minipage}
         \hspace{0.03\textwidth}
         \begin{minipage}{0.28\textwidth}
             \centering
-            \includegraphics[width=\linewidth]{figuras_memoria/cual_g0023_v2.png}
-            \par\smallskip\small (e) \texttt{g0023} — V2 (Copa $0.784$)
+            \includegraphics[width=\linewidth]{figuras_memoria/cual_g0008_v2.png}
+            \par\smallskip\small (e) \texttt{g0008} — V2 (Copa $0.892$)
         \end{minipage}
         \hspace{0.03\textwidth}
         \begin{minipage}{0.28\textwidth}
@@ -546,7 +546,7 @@
             \includegraphics[width=\linewidth]{figuras_memoria/cual_g0004_v2.png}
             \par\smallskip\small (f) \texttt{g0004} — V2 (Disco $0.842$)
         \end{minipage}
-        \caption{Comparativa cualitativa directa en \texttt{dev} entre la Variante 1 (fila superior) y la Variante 2 (fila inferior) sobre un ojo normal (\texttt{n0349}), un glaucoma bien resuelto por V1 (\texttt{g0023}) y un caso difícil con fuerte gradiente de iluminación (\texttt{g0004}).}
+        \caption{Comparativa cualitativa directa en \texttt{dev} entre la Variante 1 (fila superior) y la Variante 2 (fila inferior) sobre un ojo normal (\texttt{n0022}), un glaucoma bien resuelto en ambas variantes (\texttt{g0008}) y un caso difícil con fuerte gradiente de iluminación (\texttt{g0004}).}
         \label{fig:cualitativo_dev}
     \end{figure}
 
