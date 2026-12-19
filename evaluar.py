@@ -1,5 +1,4 @@
 import argparse
-import csv
 import json
 import os
 
@@ -15,11 +14,11 @@ from visualizacion import crearFiguraCurvaRoc, crearFiguraMatrizConfusion
 
 RUTA_IMAGENES = "./VA_P2_Public_Dataset/Images"
 RUTA_SPLIT = "./VA_P2_Public_Dataset/split.json"
-METRICAS_CSV = ("dice", "iou", "precision", "sensibilidad", "assd_px", "hd_px", "hd95_px", "bf_score")
+METRICAS_RESUMEN = ("dice", "iou", "precision", "sensibilidad", "assd_px", "hd_px", "hd95_px", "bf_score")
 
 
-def filaCsv(idImagen, res, infoIndice):
-    """Fila plana del CSV con las metricas de una imagen (columnas 'otsu' = mascara de Otsu, 'hough' = resultado final)."""
+def filaResultado(idImagen, res, infoIndice):
+    """Diccionario plano con las metricas de una imagen ('otsu' = mascara de Otsu, 'hough' = resultado final)."""
     fila = {
         "imagen": idImagen,
         "etiqueta_gt": infoIndice["label"] if infoIndice is not None else np.nan,
@@ -31,7 +30,7 @@ def filaCsv(idImagen, res, infoIndice):
     }
     for metodo, metricas in (("otsu", res["metricas_otsu"]), ("hough", res["metricas_final"])):
         for estructura in ("disco", "copa"):
-            for clave in METRICAS_CSV:
+            for clave in METRICAS_RESUMEN:
                 fila[f"{metodo}_{estructura}_{clave}"] = metricas[estructura][clave]
         fila[f"{metodo}_cdr_pred"] = metricas["cdr"]["cdr_pred"]
         fila[f"{metodo}_cdr_error"] = metricas["cdr"]["error_cdr"]
@@ -123,7 +122,7 @@ def evaluarLote(nombreLote, idsImagenes, etiquetasIndice, version, espejo, toler
     filas = []
     for indice, idImagen in enumerate(idsImagenes, start=1):
         res = variante.procesarImagen(os.path.join(RUTA_IMAGENES, f"{idImagen}.jpg"), espejo=espejo, toleranciaPx=toleranciaPx)
-        fila = filaCsv(idImagen, res, etiquetasIndice.get(idImagen))
+        fila = filaResultado(idImagen, res, etiquetasIndice.get(idImagen))
         filas.append(fila)
         print(f"[{nombreLote.upper()} {indice:02d}/{len(idsImagenes)}] {idImagen} | "
               f"Disco Dice={fila['hough_disco_dice']:.3f} | Copa Dice={fila['hough_copa_dice']:.3f} | "
@@ -142,15 +141,6 @@ def evaluarLote(nombreLote, idsImagenes, etiquetasIndice, version, espejo, toler
 
     imprimirResumenLote(filas, nombreLote, version, toleranciaPx, clasificacion, roc)
     return {"nombre": nombreLote, "filas": filas, "clasificacion": clasificacion, "roc": roc}
-
-
-def guardarCsv(filas, rutaCsv):
-    os.makedirs(os.path.dirname(rutaCsv), exist_ok=True)
-    with open(rutaCsv, "w", newline="", encoding="utf-8") as archivo:
-        escritor = csv.DictWriter(archivo, fieldnames=list(filas[0].keys()))
-        escritor.writeheader()
-        escritor.writerows(filas)
-    print(f"\nResultados por imagen guardados en: {rutaCsv}")
 
 
 def main():
@@ -181,13 +171,13 @@ def main():
         if nombreLote == "dev" and umbral is None and resultado["clasificacion"] is not None:
             umbral = resultado["clasificacion"]["umbral_cdr"]
         resultados.append(resultado)
-        guardarCsv(resultado["filas"], os.path.join(CARPETA_SALIDA, f"metricas_{nombreLote}_{etiqueta}.csv"))
 
     # Curva ROC y matriz de confusion
     curvas = [{"nombre": f"{r['nombre']} (n={len(r['filas'])})", "roc": r["roc"], "clasificacion": r["clasificacion"]}
               for r in resultados if r["roc"] is not None]
     if not curvas:
         return
+    os.makedirs(CARPETA_SALIDA, exist_ok=True)
     etiquetaSplit = "dev_y_test" if argumentos.split == "ambos" else argumentos.split
     figRoc = crearFiguraCurvaRoc(curvas, titulo=f"Curva ROC ({argumentos.version.upper()}) - Lote: {argumentos.split}")
     rutaRoc = os.path.join(CARPETA_SALIDA, f"roc_{etiquetaSplit}_{etiqueta}.png")

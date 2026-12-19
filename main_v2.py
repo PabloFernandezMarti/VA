@@ -223,7 +223,7 @@ def procesarImagen(rutaImagen, espejo=ESPEJO_HORIZONTAL, toleranciaPx=TOLERANCIA
     # Paso 3: copa por perfiles radiales en la mitad limpia
     copa = detectarCopaPerfilesRadiales(loc["roi_rgb"], houghDisco, usarMitadDerecha)
 
-    # Paso 4: evaluacion (la columna "otsu" del CSV usa el disco de Otsu con la misma copa)
+    # Paso 4: evaluacion (metricas_otsu evalua el disco de Otsu con la misma copa)
     cajaRoi = loc["caja_roi"]
     return {
         "nombre": nombreImg, "img_rgb": imgRgb, "gt_disco": gtDisco, "gt_copa": gtCopa,
