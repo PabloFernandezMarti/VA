@@ -424,26 +424,26 @@
     \begin{itemize}
         \item \textbf{Localización:}
         \begin{itemize}
-            \item \textbf{Error de centroide:} distancia en píxeles entre el centro estimado y el centro real del disco.
-            \item \textbf{Cobertura en ROI:} porcentaje del área del disco contenida dentro del recorte.
+            \item \textbf{Error de centroide:} distancia euclídea en píxeles entre el centro estimado por el localizador y el centro real del disco óptico; cuanto menor es, mejor centrada queda la región de interés.
+            \item \textbf{Cobertura en ROI (\textit{Region of Interest}):} porcentaje del área real del disco que queda contenida dentro del recorte de $600 \times 600$ píxeles. Un valor del $100\%$ garantiza que no se corta ninguna parte del disco antes de segmentar.
         \end{itemize}
         \item \textbf{Solapamiento de región:}
         \begin{itemize}
-            \item \textbf{Dice e IoU:} miden de $0$ a $1$ cuánto coinciden la máscara predicha y la real.
-            \item \textbf{Precisión:} qué parte de lo predicho es correcto (penaliza sobrestimar).
-            \item \textbf{Sensibilidad:} qué parte del área real se logra detectar (penaliza quedarse corto).
+            \item \textbf{Coeficiente de Dice e IoU (\textit{Intersection over Union}):} miden de $0$ a $1$ el grado de coincidencia entre la máscara predicha y la real. El Dice pondera el doble el área común frente a la suma de ambas áreas ($2|P \cap G| / (|P| + |G|)$), mientras que IoU divide la intersección entre la unión ($|P \cap G| / |P \cup G|$), siendo algo más exigente.
+            \item \textbf{Precisión (\textit{Precision}):} proporción de píxeles predichos que pertenecen realmente a la estructura; cae cuando la segmentación se desborda hacia la retina o sobrestima el tamaño.
+            \item \textbf{Sensibilidad (\textit{Recall}):} proporción de píxeles reales que el algoritmo consigue detectar; cae cuando la segmentación se queda corta o recorta parte del disco o la copa.
         \end{itemize}
         \item \textbf{Precisión en frontera:}
         \begin{itemize}
-            \item \textbf{ASSD:} distancia media en píxeles entre el contorno predicho y el real.
-            \item \textbf{HD y HD95:} peor error de borde (\textit{HD}) y su percentil 95 (\textit{HD95}, menos sensible a picos aislados).
-            \item \textbf{BF-score:} coincidencia de bordes dentro de una tolerancia de 5 píxeles.
+            \item \textbf{ASSD (\textit{Average Symmetric Surface Distance}):} distancia media en píxeles entre el contorno predicho y el contorno real (calculada en ambos sentidos). Permite cuantificar con precisión cuántos píxeles se desvía de media el borde de la elipse.
+            \item \textbf{HD y HD95 (\textit{Hausdorff Distance} y percentil 95):} \textit{HD} mide la mayor distancia entre ambos contornos, reflejando el peor error puntual; \textit{HD95} toma el percentil 95 de esas distancias para evaluar el peor tramo de frontera sin que un único píxel atípico distorsione el valor.
+            \item \textbf{BF-score (\textit{Boundary F1-score}):} combina precisión y sensibilidad exclusivamente sobre los contornos, considerando correcto cualquier punto del borde predicho que caiga a menos de $5$ píxeles del contorno real.
         \end{itemize}
         \item \textbf{Estimación clínica del CDR y clasificación:}
         \begin{itemize}
-            \item \textbf{MAE y sesgo:} error absoluto medio del CDR frente al real y si tiende a agrandar o encoger la copa.
-            \item \textbf{Correlación $r$:} grado de relación lineal entre el CDR predicho y el real.
-            \item \textbf{ROC-AUC:} capacidad global del CDR para distinguir ojos sanos de glaucomas sin depender de un único umbral.
+            \item \textbf{MAE (\textit{Mean Absolute Error}) y sesgo del CDR:} el \textit{MAE} mide el error absoluto medio entre el CDR predicho y el real sin distinguir signo, mientras que el sesgo (media del error con signo) indica si el sistema tiende sistemáticamente a sobrestimar (positivo) o subestimar (negativo) la copa.
+            \item \textbf{Correlación de Pearson ($r$):} mide de $-1$ a $1$ el grado de relación lineal entre el CDR predicho y el real; un valor alto indica que el método ordena correctamente los ojos de menor a mayor excavación aunque exista un pequeño desplazamiento constante.
+            \item \textbf{ROC-AUC (\textit{Receiver Operating Characteristic -- Area Under the Curve}):} área bajo la curva ROC (tasa de verdaderos positivos frente a falsos positivos al variar el umbral), que evalúa de $0.5$ a $1$ la capacidad global del CDR estimado para separar ojos sanos de glaucomas sin depender de un único punto de corte.
         \end{itemize}
     \end{itemize}
 
