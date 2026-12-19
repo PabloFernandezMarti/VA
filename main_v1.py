@@ -28,7 +28,7 @@ ETIQUETA_METODO = "v1_otsu_convex_hull_hough"
 UMBRAL_CDR_GLAUCOMA = 0.4701   # Umbral de Youden calibrado en dev
 
 TAM_CIERRE_VASOS = 60          # Cierre en grises que rellena las venas antes del Otsu de la copa
-SIGMA_CENTRO_COPA = 0.25       # Anchura de la ponderacion por cercania al centro del disco (en radios)
+SIGMA_CENTRO_COPA = 0.25       # Ponderacion por cercania al centro del disco
 
 
 def segmentarDisco(roiR, roiFov, centroRoi):
@@ -55,7 +55,7 @@ def segmentarDisco(roiR, roiFov, centroRoi):
 
 
 def quitarRampaEnMascara(canalGris, mascaraDisco):
-    """Ajusta un plano de brillo a(x-xc) + b(y-yc) + c dentro del disco y resta su inclinacion."""
+    """Eliminación de la rampa lineal de brillo"""
     dentro = mascaraDisco > 0
     filas, cols = np.nonzero(dentro)
     planoEnDisco = np.full(canalGris.shape, np.nan, dtype=np.float32)
@@ -106,14 +106,14 @@ def segmentarCopa(roiRgb, mascaraDisco, centroRoi):
     sinVasos = cv2.morphologyEx(canalBase, cv2.MORPH_CLOSE, kernelVasos)
     preparada, planoEnDisco, coefsRampa = quitarRampaEnMascara(sinVasos, mascaraDisco)
 
-    # Otsu restringido al disco: solo compiten rim y copa
+    # Otsu restringido al disco
     dentroDisco = mascaraDisco == 1
     umbral = calcularUmbralOtsu(preparada, dentroDisco)
     mascaraOtsu = ((preparada > umbral) & dentroDisco).astype(np.uint8)
     kernelApertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (TAM_APERTURA, TAM_APERTURA))
     apertura = limpiarBordes(cv2.morphologyEx(mascaraOtsu, cv2.MORPH_OPEN, kernelApertura), centroRoi)
 
-    # Sin componente principal: la envolvente vuelve a unir los trozos de copa partidos por una vena
+    # Sin componente principal, la envolvente vuelve a unir los trozos de copa partidos por una vena
     copa = envolventeConvexaMascara(apertura, mascaraLimite=mascaraDisco)
 
     return {
@@ -130,7 +130,7 @@ def segmentarCopa(roiRgb, mascaraDisco, centroRoi):
 
 
 def ajustarElipseDisco(mascaraDisco, usarMitadDerecha):
-    """Ajusta la elipse del disco por Hough sobre la mitad limpia del contorno reflejada en espejo."""
+    """Ajusta la elipse del disco por Hough sobre la mitad limpia reflejada en espejo."""
     bordes = extraerBordesBinarios(mascaraDisco)
     bordesMitad, bordesGuia, xCorte = bordesGuiaMitadLimpia(bordes, mascaraDisco, usarMitadDerecha)
     elipse = houghElipse(bordesGuia)
@@ -165,7 +165,7 @@ def ajustarElipseCopa(mascaraCopa, elipseDisco):
 
 
 def procesarImagen(rutaImagen, espejo=ESPEJO_HORIZONTAL, toleranciaPx=TOLERANCIA_FRONTERA_PX):
-    """Ejecuta la Variante 1 completa sobre una imagen y la evalua frente al Ground Truth."""
+    """Variante 1 completa sobre una imagen y evaluación frente al Ground Truth."""
     nombreImg, imgRgb, gtDisco, gtCopa = cargarImagenYgt(rutaImagen, espejo=espejo)
 
     # Paso 1: correccion de iluminacion, localizacion DoG y recorte de la ROI
@@ -193,7 +193,7 @@ def procesarImagen(rutaImagen, espejo=ESPEJO_HORIZONTAL, toleranciaPx=TOLERANCIA
 
 
 def imprimirResumen(res):
-    """Muestra por consola los datos principales de la ejecucion."""
+    """Impresión por consola de los datos principales de la ejecucion."""
     loc, metOtsu, metFinal = res["loc"], res["metricas_otsu"], res["metricas_final"]
     pendienteX, pendienteY, _ = res["copa"]["coefs_rampa"]
     metLoc = res["metricas_loc"]
