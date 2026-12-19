@@ -563,56 +563,72 @@
 
     \subsection{Clasificación diagnóstica y evaluación sobre el conjunto de prueba (\texttt{test})}
 
-    \paragraph{Calibración del umbral diagnóstico mediante el índice de Youden.}
-    Para traducir el CDR vertical continuo a una decisión binaria (\textit{Ojo sano} frente a \textit{Glaucoma}), en oftalmología suele citarse un valor orientativo de $\mathrm{CDR} \ge 0.60$. Sin embargo, aplicar un umbral fijo no resulta óptimo por dos motivos: la variabilidad anatómica real entre pacientes (en \texttt{dev} existen ojos sanos con CDR alto, como \texttt{n0230} con $0.644$, y casos de glaucoma por debajo de $0.60$) y el sesgo propio que introduce cada algoritmo de segmentación.
+    \paragraph{1. Calibración del umbral diagnóstico (índice de Youden).}
+    Para decidir si un ojo es sano o presenta glaucoma a partir del CDR vertical suele citarse en oftalmología un valor orientativo de $\mathrm{CDR} \ge 0.60$. Sin embargo, usar un corte fijo no funciona bien por dos razones: por un lado, existe variabilidad anatómica real entre pacientes (por ejemplo, en \texttt{dev} hay ojos sanos como \texttt{n0230} con $\mathrm{CDR}_{\mathrm{GT}} = 0.644$ y glaucomas por debajo de $0.60$); por otro, cada algoritmo puede tender ligeramente a sobreestimar o subestimar la copa.
 
-    Para fijar el corte sin fuga de datos hacia el conjunto de prueba, el umbral $\tau$ se calibra exclusivamente sobre \texttt{dev} maximizando el índice de Youden~\cite{youden1950} sobre la curva ROC ($J(\tau) = \mathrm{Sensibilidad}(\tau) + \mathrm{Especificidad}(\tau) - 1$), que equilibra la detección de glaucomas y el descarte de ojos sanos. Para la \textbf{Variante 1} este criterio selecciona $\tau_{\mathrm{V1}} = 0.4701$ ($J = 0.750$), un corte inferior al valor clínico habitual debido al sesgo negativo en la estimación de la copa ($-0.069$); para la \textbf{Variante 2}, al estar prácticamente libre de sesgo ($-0.015$), el umbral óptimo sube a $\tau_{\mathrm{V2}} = 0.5679$ ($J = 0.800$). Ambos umbrales se congelan y se aplican sin modificaciones sobre las 10 imágenes reservadas de \texttt{test}.
+    Para elegir el umbral $\tau$ sin contaminar el conjunto de prueba, se calcula únicamente sobre \texttt{dev} buscando el punto de la curva ROC que maximiza el índice de Youden~\cite{youden1950} ($J(\tau) = \mathrm{Sensibilidad}(\tau) + \mathrm{Especificidad}(\tau) - 1$), es decir, el mejor equilibrio entre detectar glaucomas y descartar ojos sanos:
+    \begin{itemize}
+        \item \textbf{Variante 1 (\texttt{main\_v1.py}):} el umbral óptimo resulta $\tau_{\mathrm{V1}} = 0.4701$ ($J = 0.750$), más bajo que el $0.60$ clínico porque esta variante tiende a quedarse corta al medir la copa (sesgo de $-0.069$ en \texttt{dev}).
+        \item \textbf{Variante 2 (\texttt{main\_v2.py}):} al no tener apenas sesgo ($-0.015$), el umbral óptimo sube a $\tau_{\mathrm{V2}} = 0.5679$ ($J = 0.800$), mucho más próximo a la referencia clínica.
+    \end{itemize}
+    Una vez fijados, ambos umbrales se congelan y se evalúan sin ningún ajuste adicional sobre las 10 imágenes independientes de \texttt{test} (5 ojos sanos y 5 con glaucoma).
 
-    \paragraph{Validación de segmentación y clasificación en \texttt{test} (Variante 1 y Variante 2).}
-    Al evaluar sobre \texttt{test} (5 ojos normales y 5 casos con glaucoma), la etapa de localización común contiene completamente el disco en las \textbf{10 de 10 imágenes} ($100\%$, error medio de centroide $48.9$ px, mediana $48.3$ px). La Tabla~\ref{tab:resultados_test} compara el rendimiento de segmentación y CDR de ambas variantes sobre este conjunto independiente: la \textbf{Variante 2} vuelve a destacar en disco (Dice medio \textbf{$0.952$}, mediana $0.955$, \textit{ASSD} $7.1$ px frente a $0.887$ y $16.4$ px de la Variante 1) y en copa (Dice medio \textbf{$0.820$}, mediana $0.842$, \textit{ASSD} $16.7$ px frente a $0.685$ y $26.3$ px de la Variante 1). El hecho de que las métricas de ambas variantes sobre \texttt{test} se mantengan en un rango muy similar al de \texttt{dev} (superándolo incluso en la segmentación del disco) confirma que el sistema generaliza bien y no sufre sobreajuste.
+    \paragraph{2. Segmentación y CDR sobre el conjunto de prueba (\texttt{test}).}
+    En primer lugar, la localización común sitúa el disco completamente dentro de la ROI en las \textbf{10 de 10 imágenes} ($100\%$), con un error medio de centroide de $48.9$ px (mediana $48.3$ px).
+
+    La Tabla~\ref{tab:resultados_test} resume la segmentación y la estimación del CDR sobre \texttt{test}. Para facilitar su lectura, cada métrica de error se presenta en su propia columna:
+    \begin{itemize}
+        \item En \textbf{segmentación}, la \textbf{Variante 2} vuelve a superar claramente a la Variante 1 tanto en disco como en copa, logrando un solapamiento muy alto y reduciendo notablemente la distancia media entre contornos (\textit{ASSD}).
+        \item En \textbf{generalización}, los resultados de ambas variantes sobre \texttt{test} se mantienen en la misma línea que en \texttt{dev} (e incluso mejoran en disco), lo que confirma que el sistema no está sobreajustado al conjunto de desarrollo.
+    \end{itemize}
 
     \begin{table}[H]
         \centering
         \small
         \setlength{\tabcolsep}{4pt}
-        \caption{Resultados comparativos de segmentación y CDR de ambas variantes sobre el conjunto de prueba independiente (\texttt{test}, 10 imágenes). Se muestra media y, entre paréntesis, mediana.}
+        \caption{Resultados de segmentación y CDR en el conjunto de prueba independiente (\texttt{test}, 10 imágenes). En Dice se muestra la media y, entre paréntesis, la mediana; en \textit{ASSD / HD95} la media de ambos errores en píxeles; y el MAE y el sesgo del CDR aparecen en columnas separadas.}
         \label{tab:resultados_test}
         \resizebox{\textwidth}{!}{%
-        \begin{tabular}{|l|c|c|c|c|c|}
+        \begin{tabular}{|l|c|c|c|c|c|c|}
             \hline
-            \textbf{Variante (\texttt{test})} & \textbf{Disco Dice} & \textbf{Disco ASSD / HD95} & \textbf{Copa Dice} & \textbf{Copa ASSD / HD95} & \textbf{CDR MAE (sesgo)} \\
+            \textbf{Variante (\texttt{test})} & \textbf{Disco Dice} & \textbf{Disco ASSD / HD95} & \textbf{Copa Dice} & \textbf{Copa ASSD / HD95} & \textbf{CDR MAE} & \textbf{Sesgo CDR} \\
             \hline
-            \textbf{Variante 1 (\texttt{main\_v1.py})} & 0.887 (0.912) & 16.4 / 32.2 px & 0.685 (0.686) & 26.3 / 50.0 px & \textbf{0.0839} ($-0.036$) \\
-            \textbf{Variante 2 (\texttt{main\_v2.py})} & \textbf{0.952 (0.955)} & \textbf{7.1 / 15.9 px} & \textbf{0.820 (0.842)} & \textbf{16.7 / 31.0 px} & 0.0899 ($+0.036$) \\
+            \textbf{Variante 1} & 0.887 (0.912) & 16.4 / 32.2 px & 0.685 (0.686) & 26.3 / 50.0 px & \textbf{0.0839} & $-0.036$ \\
+            \textbf{Variante 2} & \textbf{0.952 (0.955)} & \textbf{7.1 / 15.9 px} & \textbf{0.820 (0.842)} & \textbf{16.7 / 31.0 px} & 0.0899 & $+0.036$ \\
             \hline
         \end{tabular}%
         }
     \end{table}
 
-    En clasificación binaria (Tabla~\ref{tab:clasificacion_v2}), la \textbf{Variante 1} con $\tau_{\mathrm{V1}} = 0.4701$ alcanza una exactitud del $87.5\%$ ($35/40$, \textit{ROC-AUC} $= 0.953$) en \texttt{dev} y del $80.0\%$ en \texttt{test} ($8/10$, detectando los 5 glaucomas y cometiendo 2 falsos positivos en \texttt{n0237} y \texttt{n0251}; \textit{ROC-AUC} $= 0.920$). Por su parte, la \textbf{Variante 2} con $\tau_{\mathrm{V2}} = 0.5679$ logra una exactitud del \textbf{$90.0\%$} tanto en \texttt{dev} ($36/40$, \textit{ROC-AUC} $= 0.935$) como en \texttt{test} ($9/10$, detectando los 5 glaucomas sin ningún falso negativo y acertando 4 de los 5 ojos sanos; \textit{ROC-AUC} $= 0.800$), siendo el único error un falso positivo en \texttt{n0251}.
+    \paragraph{3. Clasificación diagnóstica (ojo sano frente a glaucoma).}
+    La Tabla~\ref{tab:clasificacion_v2} recoge el rendimiento diagnóstico de las dos variantes en \texttt{dev} y en \texttt{test} usando el umbral congelado de cada una:
+    \begin{itemize}
+        \item \textbf{Variante 1 ($\tau_{\mathrm{V1}} = 0.4701$):} logra buena capacidad de ordenación (\textit{ROC-AUC} alto en ambos lotes) y detecta los 5 glaucomas de \texttt{test} sin falsos negativos, pero baja al $80.0\%$ de exactitud en \texttt{test} por 2 falsos positivos (\texttt{n0237} y \texttt{n0251}).
+        \item \textbf{Variante 2 ($\tau_{\mathrm{V2}} = 0.5679$):} ofrece el comportamiento más estable y preciso en decisión binaria, alcanzando un \textbf{$90.0\%$ de exactitud} tanto en \texttt{dev} ($36/40$) como en \texttt{test} ($9/10$), donde detecta los 5 glaucomas sin ningún falso negativo y comete un único falso positivo en \texttt{n0251}.
+    \end{itemize}
 
     \begin{table}[H]
         \centering
         \small
         \setlength{\tabcolsep}{4pt}
-        \caption{Resultados de clasificación diagnóstica de ambas variantes con sus umbrales de Youden calibrados en \texttt{dev} ($\tau_{\mathrm{V1}} = 0.4701$ y $\tau_{\mathrm{V2}} = 0.5679$) y congelados sobre \texttt{test}.}
+        \caption{Clasificación diagnóstica en \texttt{dev} y \texttt{test} aplicando a cada variante su umbral de Youden calibrado en \texttt{dev}.}
         \label{tab:clasificacion_v2}
         \resizebox{\textwidth}{!}{%
-        \begin{tabular}{|l|c|c|c|c|c|}
+        \begin{tabular}{|l|c|c|c|c|c|c|}
             \hline
-            \textbf{Variante / Conjunto} & \textbf{VP / FN / VN / FP} & \textbf{Exactitud} & \textbf{Sensibilidad} & \textbf{Especificidad} & \textbf{ROC-AUC} \\
+            \textbf{Variante (umbral)} & \textbf{Conjunto} & \textbf{Exactitud} & \textbf{Sensibilidad} & \textbf{Especificidad} & \textbf{VP / FN / VN / FP} & \textbf{ROC-AUC} \\
             \hline
-            \textbf{V1} — Desarrollo (\texttt{dev}, 40) & 18 / 2 / 17 / 3 & 87.5\% (35/40) & \textbf{90.0\% (18/20)} & 85.0\% (17/20) & \textbf{0.953} \\
-            \textbf{V1} — Prueba (\texttt{test}, 10) & 5 / 0 / 3 / 2 & 80.0\% (8/10) & \textbf{100.0\% (5/5)} & 60.0\% (3/5) & \textbf{0.920} \\
+            \textbf{V1} ($\tau = 0.4701$) & \texttt{dev} (40) & 87.5\% (35/40) & \textbf{90.0\% (18/20)} & 85.0\% (17/20) & 18 / 2 / 17 / 3 & \textbf{0.953} \\
+            \textbf{V1} ($\tau = 0.4701$) & \texttt{test} (10) & 80.0\% (8/10) & \textbf{100.0\% (5/5)} & 60.0\% (3/5) & 5 / 0 / 3 / 2 & \textbf{0.920} \\
             \hline
-            \textbf{V2} — Desarrollo (\texttt{dev}, 40) & 17 / 3 / 19 / 1 & \textbf{90.0\% (36/40)} & 85.0\% (17/20) & \textbf{95.0\% (19/20)} & 0.935 \\
-            \textbf{V2} — Prueba (\texttt{test}, 10) & 5 / 0 / 4 / 1 & \textbf{90.0\% (9/10)} & \textbf{100.0\% (5/5)} & \textbf{80.0\% (4/5)} & 0.800 \\
+            \textbf{V2} ($\tau = 0.5679$) & \texttt{dev} (40) & \textbf{90.0\% (36/40)} & 85.0\% (17/20) & \textbf{95.0\% (19/20)} & 17 / 3 / 19 / 1 & 0.935 \\
+            \textbf{V2} ($\tau = 0.5679$) & \texttt{test} (10) & \textbf{90.0\% (9/10)} & \textbf{100.0\% (5/5)} & \textbf{80.0\% (4/5)} & 5 / 0 / 4 / 1 & 0.800 \\
             \hline
         \end{tabular}%
         }
     \end{table}
 
-    La Figura~\ref{fig:dispersion_cdr} ilustra de forma visual la relación entre el CDR predicho y el real para las 50 imágenes (\texttt{dev} y \texttt{test}, generada a partir de los CSV exportados por \texttt{evaluar.py}) junto con los umbrales de Youden de cada variante: en la Variante 1 casi todos los puntos caen ligeramente por debajo de la diagonal $y = x$ (subestimación sistemática pero bien ordenada), mientras que en la Variante 2 se agrupan centrados en torno a la diagonal ideal y el umbral $\tau_{\mathrm{V2}} = 0.568$ separa mayoritariamente ojos sanos de glaucomas ($90.0\%$ de exactitud en ambos conjuntos).
+    Para visualizar esta diferencia entre variantes, la Figura~\ref{fig:dispersion_cdr} enfrenta el CDR predicho frente al real en las 50 imágenes (\texttt{dev} y \texttt{test}): en la Variante 1 casi todos los puntos quedan por debajo de la diagonal ideal $y = x$ (confirmando su subestimación sistemática, aunque bien ordenada), mientras que en la Variante 2 se reparten alrededor de la diagonal y la línea de corte $\tau_{\mathrm{V2}} = 0.568$ separa limpiamente casi todos los ojos sanos de los glaucomas.
 
     \begin{figure}[H]
         \centering
@@ -621,7 +637,7 @@
         \label{fig:dispersion_cdr}
     \end{figure}
 
-    Las Figuras~\ref{fig:roc_v2} y~\ref{fig:confusion_v2} muestran las curvas ROC y las matrices de confusión detalladas de la variante principal (\texttt{main\_v2.py}) con el punto de operación $\tau_{\mathrm{V2}} = 0.568$ marcado en ambos conjuntos.
+    Por último, las Figuras~\ref{fig:roc_v2} y~\ref{fig:confusion_v2} muestran en detalle las curvas ROC y las matrices de confusión de la variante principal (\texttt{main\_v2.py}) con el punto de operación $\tau_{\mathrm{V2}} = 0.568$ marcado en \texttt{dev} y en \texttt{test}.
 
     \begin{figure}[H]
         \centering

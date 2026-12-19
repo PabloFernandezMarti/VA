@@ -3,11 +3,66 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
-from auxiliares import dibujarElipse
-from metricas import mapaErrorFrontera
+from auxiliares import (
+    SIGMA_DISCO,
+    SIGMA_FONDO,
+    TAM_APERTURA,
+    TAM_CIERRE,
+    TAM_ROI,
+    TOLERANCIA_FRONTERA_PX,
+    cargarEtiquetasIndice,
+    dibujarElipse,
+)
+from metricas import clasificarGlaucomaCdr, mapaErrorFrontera
 
 
-'''Oculta los ejes de todos los paneles de una figura y ajusta los margenes.'''
+# ---------------------------------------------------------------- Salida por consola
+
+def imprimirMetricas(nombre, m):
+    """Imprime en una linea las metricas de region y de frontera de una estructura."""
+    print(f"{nombre:<26}: Dice={m['dice']:.3f} | IoU={m['iou']:.3f} | Prec={m['precision']:.3f} | "
+          f"Sens={m['sensibilidad']:.3f} | ASSD={m['assd_px']:.1f} px | HD95={m['hd95_px']:.1f} px | "
+          f"HD={m['hd_px']:.1f} px | BF@{TOLERANCIA_FRONTERA_PX:.0f}px={m['bf_score']:.3f}")
+
+
+def imprimirElipse(nombre, elipse):
+    """Imprime centro, semiejes y angulo de una elipse (coordenadas de la ROI)."""
+    if elipse is None:
+        print(f"{nombre}: no detectada")
+        return
+    print(f"{nombre}: centro = ({elipse[0]:.1f}, {elipse[1]:.1f}) | semiejes = {elipse[2]:.1f} x {elipse[3]:.1f} px | "
+          f"angulo = {elipse[4]:.1f} grados")
+
+
+def imprimirDiagnostico(nombreImg, cdrPred, umbralCdr):
+    """Imprime el diagnostico por CDR y, si se conoce, si coincide con la etiqueta real."""
+    _, diagnostico = clasificarGlaucomaCdr(cdrPred, umbralCdr)
+    print(f"Diagnostico: CDR = {cdrPred:.3f} (umbral Youden = {umbralCdr:.4f}) -> {diagnostico.upper()}")
+    infoGt = cargarEtiquetasIndice().get(nombreImg)
+    if infoGt is not None:
+        etiquetaReal = "Glaucoma" if infoGt["label"] == 1 else "Ojo sano"
+        print(f"Etiqueta real: {etiquetaReal} [{'ACIERTO' if diagnostico == etiquetaReal else 'ERROR'}]")
+
+
+# ---------------------------------------------------------------- Utilidades de dibujo
+
+def recortar(imagen, cajaRoi):
+    x1, y1, x2, y2 = cajaRoi
+    return imagen[y1:y2, x1:x2]
+
+
+def contornos(mascara, modo=cv2.RETR_EXTERNAL):
+    return cv2.findContours(mascara, modo, cv2.CHAIN_APPROX_SIMPLE)[0]
+
+
+def mostrarPaneles(ejes, paneles, tamLetra):
+    """Dibuja una lista de paneles (imagen, titulo, mapa de color, rango) sobre los ejes."""
+    for eje, (imagen, titulo, mapaColor, rango) in zip(np.ravel(ejes), paneles):
+        opciones = {"vmin": rango[0], "vmax": rango[1]} if rango else {}
+        eje.imshow(imagen, cmap=mapaColor, **opciones)
+        eje.set_title(titulo, fontsize=tamLetra)
+
+
 def finalizarFigura(figura, ejes):
     for eje in np.ravel(ejes):
         eje.axis("off")
@@ -15,15 +70,14 @@ def finalizarFigura(figura, ejes):
     return figura
 
 
-'''Combina la mascara del disco (gris 128) y la de la copa (blanco 255) en una sola imagen.'''
 def combinarMascarasVis(disco, copa):
+    """Disco en gris (128) y copa en blanco (255) en una sola imagen."""
     imagenVis = np.zeros_like(disco, dtype=np.uint8)
     imagenVis[disco == 1] = 128
     imagenVis[copa == 1] = 255
     return imagenVis
 
 
-'''Anade a un panel la leyenda de colores para contornos predichos y de referencia.'''
 def anadirLeyenda(eje, etiquetaDisco, etiquetaCopa):
     elementos = [
         Line2D([0], [0], color=(1, 1, 0), lw=2, label=etiquetaDisco),
@@ -34,11 +88,24 @@ def anadirLeyenda(eje, etiquetaDisco, etiquetaCopa):
     eje.legend(handles=elementos, loc="upper right", fontsize=9, framealpha=0.85)
 
 
-'''Dibuja el borde real en blanco y el predicho coloreado segun su distancia en pixeles.'''
-def dibujarPanelFrontera(eje, roiRgb, predRoi, gtRoi, metricasEst, titulo, errorMax=40.0):
-    mapaError, _, fronteraGt = mapaErrorFrontera(predRoi, gtRoi)
+def panelesEspejoDisco(houghDisco):
+    """Imagenes del contorno del disco: completo, mitad limpia, guia reflejada y elipse de Hough."""
+    xCorte = houghDisco["x_corte"]
+    visBordes = cv2.cvtColor(houghDisco["bordes"] * 255, cv2.COLOR_GRAY2RGB)
+    visMitad = cv2.cvtColor(houghDisco["bordes_mitad"] * 255, cv2.COLOR_GRAY2RGB)
+    cv2.line(visMitad, (xCorte, 0), (xCorte, visMitad.shape[0] - 1), (255, 0, 0), 2)
+    visEspejo = cv2.cvtColor(houghDisco["bordes_guia"] * 255, cv2.COLOR_GRAY2RGB)
+    cv2.line(visEspejo, (xCorte, 0), (xCorte, visEspejo.shape[0] - 1), (255, 0, 0), 1)
+    visHough = cv2.cvtColor(houghDisco["bordes_guia"] * 255, cv2.COLOR_GRAY2RGB)
+    dibujarElipse(visHough, houghDisco["elipse"], (255, 255, 0), grosor=3)
+    return visBordes, visMitad, visEspejo, visHough
 
-    # Oscurecemos la ROI de fondo para que los contornos se distingan bien
+
+def dibujarPanelFrontera(eje, roiRgb, predRoi, gtRoi, metricasEst, titulo, errorMax=40.0):
+    """Borde real en blanco y borde predicho coloreado segun su distancia en pixeles al real."""
+    mapaError, fronteraGt = mapaErrorFrontera(predRoi, gtRoi)
+
+    # Oscurecemos la ROI para que los contornos se distingan bien
     eje.imshow((roiRgb.astype(np.float32) * 0.45).astype(np.uint8))
 
     filasGt, colsGt = np.nonzero(fronteraGt)
@@ -48,355 +115,254 @@ def dibujarPanelFrontera(eje, roiRgb, predRoi, gtRoi, metricasEst, titulo, error
     filasPred, colsPred = np.nonzero(~np.isnan(mapaError))
     puntosError = None
     if colsPred.size > 0:
-        # Verde indica error pequeno y rojo indica error alto (hasta errorMax pixeles)
+        # Verde = error pequeno, rojo = error alto (hasta errorMax pixeles)
         puntosError = eje.scatter(
             colsPred, filasPred, c=mapaError[filasPred, colsPred],
-            cmap="RdYlGn_r", vmin=0.0, vmax=errorMax,
-            s=5, linewidths=0, label="Frontera Pred. (error px)",
+            cmap="RdYlGn_r", vmin=0.0, vmax=errorMax, s=5, linewidths=0, label="Frontera Pred. (error px)",
         )
 
-    tol = metricasEst["tolerancia_px"]
     eje.set_title(
         f"{titulo}\n"
         f"Dice={metricasEst['dice']:.3f} | ASSD={metricasEst['assd_px']:.1f}px | "
-        f"HD95={metricasEst['hd95_px']:.1f}px | BF@{tol:.0f}px={metricasEst['bf_score']:.3f}",
+        f"HD95={metricasEst['hd95_px']:.1f}px | BF@{TOLERANCIA_FRONTERA_PX:.0f}px={metricasEst['bf_score']:.3f}",
         fontsize=10,
     )
     return puntosError
 
 
-'''Crea la figura 1 con los canales RGB, la correccion de fondo en R, el mapa DoG y la ROI.'''
-def crearFiguraCanalesYRoi(imgRgb, loc, config):
+def figuraValidacionFronteras(roiRgb, paneles, filas, columnas, figsize, num, margenDerecho, posBarra):
+    """Figura de validacion de fronteras: un panel por (prediccion, GT, metricas, titulo) y barra de color comun."""
+    figura, ejes = plt.subplots(filas, columnas, figsize=figsize, num=num)
+    mapaColorRef = None
+    for eje, (predRoi, gtRoi, metrica, titulo) in zip(np.ravel(ejes), paneles):
+        puntos = dibujarPanelFrontera(eje, roiRgb, predRoi, gtRoi, metrica, titulo)
+        if puntos is not None:
+            mapaColorRef = puntos
+        eje.axis("off")
+
+    figura.tight_layout(rect=[0, 0, margenDerecho, 1])
+    if mapaColorRef is not None:
+        barraColor = figura.colorbar(mapaColorRef, cax=figura.add_axes(posBarra))
+        barraColor.set_label("Distancia a frontera GT (pixeles)")
+    return figura
+
+
+# ---------------------------------------------------------------- Figuras comunes
+
+def crearFiguraCanalesYRoi(imgRgb, loc):
+    """Figura 1: canales RGB, correccion de fondo en R, mapa DoG y ROI."""
+    canalR, canalG, canalB = cv2.split(imgRgb)
     cx, cy = loc["centro"]
     x1, y1, x2, y2 = loc["caja_roi"]
 
-    # Dibujamos el recuadro de la ROI y el centro encontrado sobre la imagen original
     imgConRoi = imgRgb.copy()
     cv2.rectangle(imgConRoi, (x1, y1), (x2, y2), (0, 255, 255), 8)
     cv2.circle(imgConRoi, (cx, cy), 15, (255, 0, 0), -1)
 
     figura, ejes = plt.subplots(2, 4, figsize=(20, 9), num="1. Canales RGB, correccion de iluminacion y ROI")
-    paneles = [
-        (imgRgb, "Original (RGB)", None),
-        (loc["r"], "Canal R original", "gray"),
-        (loc["g"], "Canal G original", "gray"),
-        (loc["b"], "Canal B original", "gray"),
-        (loc["fondo_r"], f"Fondo R estimado (Gauss FOV sigma={config['sigma_fondo']})", "gray"),
-        (loc["r_corr"], "Canal R corregido (R - fondo + 128)", "gray"),
-        (loc["suavizado"], f"Mapa DoG (G+R)/2 (sigma={config['sigma_gauss']}-{config['sigma_fondo']})", "inferno"),
-        (imgConRoi, f"ROI recortada ({config['tam_roi']}x{config['tam_roi']})", None),
-    ]
-    for indice, (eje, (imagen, titulo, mapaColor)) in enumerate(zip(ejes.ravel(), paneles)):
-        eje.imshow(imagen, cmap=mapaColor)
-        if indice == 6:
-            eje.scatter([cx], [cy], c="cyan", s=60, marker="x", linewidths=2)
-        eje.set_title(titulo, fontsize=10)
-
+    mostrarPaneles(ejes, [
+        (imgRgb, "Original (RGB)", None, None),
+        (canalR, "Canal R original", "gray", None),
+        (canalG, "Canal G original", "gray", None),
+        (canalB, "Canal B original", "gray", None),
+        (loc["fondo_r"], f"Fondo R estimado (Gauss FOV sigma={SIGMA_FONDO})", "gray", None),
+        (loc["r_corr"], "Canal R corregido (R - fondo + 128)", "gray", None),
+        (loc["mapa_dog"], f"Mapa DoG (G+R)/2 (sigma={SIGMA_DISCO}-{SIGMA_FONDO})", "inferno", None),
+        (imgConRoi, f"ROI recortada ({TAM_ROI}x{TAM_ROI})", None, None),
+    ], tamLetra=10)
+    ejes[1, 2].scatter([cx], [cy], c="cyan", s=60, marker="x", linewidths=2)
     return finalizarFigura(figura, ejes)
 
 
-'''Crea la figura 2 mostrando paso a paso la segmentacion del disco con Otsu y morfologia.'''
-def crearFiguraDiscoOtsu(loc, otsu, config):
-    roiRgb = loc["roi_rgb"]
-    contornosGtDisco, _ = cv2.findContours(loc["roi_gt_disco"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    contornosPredDisco, _ = cv2.findContours(otsu["cierre_r"], cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-
-    comparacionDisco = roiRgb.copy()
-    cv2.drawContours(comparacionDisco, contornosGtDisco, -1, (255, 0, 255), 3)
-    cv2.drawContours(comparacionDisco, contornosPredDisco, -1, (255, 255, 0), 3)
+def crearFiguraDiscoOtsu(imgRgb, loc, gtDiscoRoi, disco):
+    """Figura 2: segmentacion del disco con Otsu y limpieza morfologica paso a paso."""
+    comparacion = loc["roi_rgb"].copy()
+    cv2.drawContours(comparacion, contornos(gtDiscoRoi), -1, (255, 0, 255), 3)
+    cv2.drawContours(comparacion, contornos(disco["disco"], cv2.RETR_LIST), -1, (255, 255, 0), 3)
 
     figura, ejes = plt.subplots(2, 4, figsize=(20, 9), num="2. Segmentacion del Disco (Otsu y morfologia)")
-    paneles = [
-        (loc["roi_r_orig"], "ROI - Canal R original", "gray", None),
+    mostrarPaneles(ejes, [
+        (recortar(imgRgb[:, :, 0], loc["caja_roi"]), "ROI - Canal R original", "gray", None),
         (loc["roi_r"], "ROI - Canal R corregido (Gauss FOV)", "gray", None),
-        (otsu["mascara_r"], f"Otsu Canal R corr. (umbral={otsu['umbral_r']:.0f})", "gray", (0, 1)),
-        (otsu["apertura_r_sin_limpiar"], f"Apertura ({config['tam_apertura']}px)", "gray", (0, 1)),
-        (otsu["apertura_r"], "Tras limpiarBordes (protege centro)", "gray", (0, 1)),
-        (otsu["cierre_r_sin_filtrar"], f"Cierre morfologico ({config['tam_cierre']}px)", "gray", (0, 1)),
-        (otsu["cierre_r"], "componentePrincipal (Disco final)", "gray", (0, 1)),
-        (comparacionDisco, "Disco Otsu (amarillo) vs GT (magenta)", None, None),
-    ]
-    for eje, (imagen, titulo, mapaColor, rango) in zip(ejes.ravel(), paneles):
-        opciones = {"vmin": rango[0], "vmax": rango[1]} if rango else {}
-        eje.imshow(imagen, cmap=mapaColor, **opciones)
-        eje.set_title(titulo, fontsize=10)
-
+        (disco["mascara_otsu"], f"Otsu Canal R corr. (umbral={disco['umbral']:.0f})", "gray", (0, 1)),
+        (disco["apertura_sin_limpiar"], f"Apertura ({TAM_APERTURA}px)", "gray", (0, 1)),
+        (disco["apertura"], "Tras limpiarBordes (protege centro)", "gray", (0, 1)),
+        (disco["cierre_sin_filtrar"], f"Cierre morfologico ({TAM_CIERRE}px)", "gray", (0, 1)),
+        (disco["disco"], "componentePrincipal (Disco final)", "gray", (0, 1)),
+        (comparacion, "Disco Otsu (amarillo) vs GT (magenta)", None, None),
+    ], tamLetra=10)
     return finalizarFigura(figura, ejes)
 
 
-'''Crea la figura 3 con el preprocesado de la copa (sin venas ni rampa) y Otsu en V1.'''
-def crearFiguraCopaOtsu(loc, otsu, config):
-    roiRgb = loc["roi_rgb"]
-    contornosGtDisco, _ = cv2.findContours(loc["roi_gt_disco"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    contornosGtCopa, _ = cv2.findContours(loc["roi_gt_copa"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    contornosPredDisco, _ = cv2.findContours(otsu["cierre_r"], cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-    contornosPredCopa, _ = cv2.findContours(otsu["cierre_g"], cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+def crearFiguraResultadoVsGt(roiRgb, gtDiscoRoi, gtCopaRoi, elipseDisco, elipseCopa, mascaraDisco, mascaraCopa):
+    """Figura 5: mascaras y elipses finales frente al Ground Truth."""
+    comparacion = roiRgb.copy()
+    cv2.drawContours(comparacion, contornos(gtDiscoRoi), -1, (255, 0, 255), 3)
+    cv2.drawContours(comparacion, contornos(gtCopaRoi), -1, (0, 255, 0), 3)
+    dibujarElipse(comparacion, elipseDisco, (255, 255, 0), grosor=3)
+    dibujarElipse(comparacion, elipseCopa, (0, 255, 255), grosor=3)
 
-    comparacionOtsu = roiRgb.copy()
-    cv2.drawContours(comparacionOtsu, contornosGtDisco, -1, (255, 0, 255), 3)
-    cv2.drawContours(comparacionOtsu, contornosGtCopa, -1, (0, 255, 0), 3)
-    cv2.drawContours(comparacionOtsu, contornosPredDisco, -1, (255, 255, 0), 3)
-    cv2.drawContours(comparacionOtsu, contornosPredCopa, -1, (0, 255, 255), 3)
+    figura, ejes = plt.subplots(1, 3, figsize=(18, 6), num="5. Hough Elipses vs Ground Truth (ROI)")
+    ejes[0].imshow(combinarMascarasVis(gtDiscoRoi, gtCopaRoi), cmap="gray", vmin=0, vmax=255)
+    ejes[0].set_title("Ground Truth (Disco gris, Copa blanca)")
+    ejes[1].imshow(combinarMascarasVis(mascaraDisco, mascaraCopa), cmap="gray", vmin=0, vmax=255)
+    ejes[1].set_title("Hough Elipses (Disco gris, Copa blanca)")
+    ejes[2].imshow(comparacion)
+    ejes[2].set_title("Comparacion de bordes: Hough Elipses vs GT")
+    anadirLeyenda(ejes[2], "Hough Elipse Disco", "Hough Elipse Copa")
+    return finalizarFigura(figura, ejes)
 
-    # Pintamos de negro el exterior del disco (valores NaN) al dibujar el plano inclinado
-    plano = otsu["plano_en_disco"]
+
+# ---------------------------------------------------------------- Figuras de la Variante 1
+
+def crearFiguraCopaOtsu(roiRgb, gtDiscoRoi, gtCopaRoi, disco, copa, tamCierreVasos):
+    """Figura 3 (V1): preprocesado de la copa (sin venas ni rampa) y Otsu."""
+    comparacion = roiRgb.copy()
+    cv2.drawContours(comparacion, contornos(gtDiscoRoi), -1, (255, 0, 255), 3)
+    cv2.drawContours(comparacion, contornos(gtCopaRoi), -1, (0, 255, 0), 3)
+    cv2.drawContours(comparacion, contornos(disco["disco"], cv2.RETR_LIST), -1, (255, 255, 0), 3)
+    cv2.drawContours(comparacion, contornos(copa["copa"], cv2.RETR_LIST), -1, (0, 255, 255), 3)
+
+    # El exterior del disco (NaN) se pinta en negro al dibujar el plano ajustado
+    plano = copa["plano_en_disco"]
     mapaRampa = plt.cm.inferno.copy()
     mapaRampa.set_bad(color="black")
-
-    pendienteX, _, _ = otsu["coefs_rampa"]
     tienePlano = np.any(~np.isnan(plano))
+    tituloPlano = "Plano ajustado en disco"
     if tienePlano:
-        valorMin, valorMax = float(np.nanmin(plano)), float(np.nanmax(plano))
-        tituloPlano = f"Plano ajustado en disco ({valorMin:.0f}->{valorMax:.0f} | dx={pendienteX:+.2f}/px)"
-    else:
-        tituloPlano = "Plano ajustado en disco"
-
-    canal = config["canal_copa"]
-    tamVasos = config["tam_cierre_vasos"]
-    tituloVasos = (
-        f"Cierre en grises (sin venas, {tamVasos}px)"
-        if tamVasos and tamVasos > 0
-        else "Sin cierre en grises (desactivado)"
-    )
-    tituloPrep = "Sin venas y sin rampa (entrada Otsu)"
+        tituloPlano = (f"Plano ajustado en disco ({float(np.nanmin(plano)):.0f}->{float(np.nanmax(plano)):.0f} | "
+                       f"dx={copa['coefs_rampa'][0]:+.2f}/px)")
 
     figura, ejes = plt.subplots(2, 4, figsize=(20, 9), num="3. Preprocesado anti-sesgo y segmentacion de la Copa")
 
-    # Fila superior: preprocesado del interior del disco antes de umbralizar
-    ejes[0, 0].imshow(otsu["canal_copa_base_disco"], cmap="gray")
-    ejes[0, 0].set_title(f"Canal base {canal} dentro del disco", fontsize=10)
-
-    ejes[0, 1].imshow(otsu["canal_copa_sin_vasos_disco"], cmap="gray")
-    ejes[0, 1].set_title(tituloVasos, fontsize=10)
-
+    # Fila superior: preprocesado del interior del disco
+    ejes[0, 0].imshow(copa["canal_base_disco"], cmap="gray")
+    ejes[0, 0].set_title("Canal base GB dentro del disco", fontsize=10)
+    ejes[0, 1].imshow(copa["sin_vasos_disco"], cmap="gray")
+    ejes[0, 1].set_title(f"Cierre en grises (sin venas, {tamCierreVasos}px)", fontsize=10)
     imagenPlano = ejes[0, 2].imshow(plano, cmap=mapaRampa)
     ejes[0, 2].set_title(tituloPlano, fontsize=10)
     if tienePlano:
         barra = figura.colorbar(imagenPlano, ax=ejes[0, 2], fraction=0.046, pad=0.03)
         barra.ax.tick_params(labelsize=8)
+    ejes[0, 3].imshow(copa["preparada"], cmap="gray")
+    ejes[0, 3].set_title("Sin venas y sin rampa (entrada Otsu)", fontsize=10)
 
-    ejes[0, 3].imshow(otsu["roi_copa_preparada"], cmap="gray")
-    ejes[0, 3].set_title(tituloPrep, fontsize=10)
-
-    # Fila inferior: umbralizacion de Otsu, limpieza morfologica y comparacion con GT
-    ejes[1, 0].imshow(otsu["mascara_g"], cmap="gray", vmin=0, vmax=1)
-    ejes[1, 0].set_title(f"Otsu Copa (umbral={otsu['umbral_g']:.0f})", fontsize=10)
-
-    ejes[1, 1].imshow(otsu["apertura_g"], cmap="gray", vmin=0, vmax=1)
-    ejes[1, 1].set_title(f"Apertura ({config['tam_apertura']}px) + limpiarBordes", fontsize=10)
-
-    ejes[1, 2].imshow(otsu["cierre_g"], cmap="gray", vmin=0, vmax=1)
+    # Fila inferior: Otsu, limpieza y comparacion con el GT
+    ejes[1, 0].imshow(copa["mascara_otsu"], cmap="gray", vmin=0, vmax=1)
+    ejes[1, 0].set_title(f"Otsu Copa (umbral={copa['umbral']:.0f})", fontsize=10)
+    ejes[1, 1].imshow(copa["apertura"], cmap="gray", vmin=0, vmax=1)
+    ejes[1, 1].set_title(f"Apertura ({TAM_APERTURA}px) + limpiarBordes", fontsize=10)
+    ejes[1, 2].imshow(copa["copa"], cmap="gray", vmin=0, vmax=1)
     ejes[1, 2].set_title("Envolvente convexa (Convex Hull)", fontsize=10)
-
-    ejes[1, 3].imshow(comparacionOtsu)
+    ejes[1, 3].imshow(comparacion)
     ejes[1, 3].set_title("Comparacion Otsu (Disco + Copa) vs GT", fontsize=10)
-    anadirLeyenda(ejes[1, 3], "Pred. Disco (Otsu R)", f"Pred. Copa (Convex Hull {canal})")
-
+    anadirLeyenda(ejes[1, 3], "Pred. Disco (Otsu R)", "Pred. Copa (Convex Hull GB)")
     return finalizarFigura(figura, ejes)
 
 
-'''Crea la figura 4 de V1 con los bordes, el reflejo en espejo y las elipses de Hough.'''
-def crearFiguraBordesYHough(hough, otsu=None):
-    lado = hough["lado_guia"]
+def crearFiguraBordesYHough(disco, copa, houghDisco, houghCopa):
+    """Figura 4 (V1): contornos, espejo del disco y elipses de Hough de disco y copa."""
+    lado = houghDisco["lado_guia"]
     condicion = ">=" if lado == "derecha" else "<="
+    visBordes, visMitad, visEspejo, visHough = panelesEspejoDisco(houghDisco)
 
-    # Paneles del disco con la linea roja indicando el eje vertical de simetria
-    visBordesDisco = cv2.cvtColor(hough["bordes_r"] * 255, cv2.COLOR_GRAY2RGB)
-    visMitadDisco = cv2.cvtColor(hough["bordes_r_mitad"] * 255, cv2.COLOR_GRAY2RGB)
-    cv2.line(visMitadDisco, (hough["x_corte_r"], 0), (hough["x_corte_r"], visMitadDisco.shape[0] - 1), (255, 0, 0), 2)
-    visEspejoDisco = cv2.cvtColor(hough["bordes_r_guia"] * 255, cv2.COLOR_GRAY2RGB)
-    cv2.line(visEspejoDisco, (hough["x_corte_r"], 0), (hough["x_corte_r"], visEspejoDisco.shape[0] - 1), (255, 0, 0), 1)
-    visHoughDisco = cv2.cvtColor(hough["bordes_r_guia"] * 255, cv2.COLOR_GRAY2RGB)
-    dibujarElipse(visHoughDisco, hough["elipse_disco"], (255, 255, 0), grosor=3)
-
-    # Paneles de la copa (contorno completo sin espejo)
-    visBordesCopa = cv2.cvtColor(hough["bordes_g"] * 255, cv2.COLOR_GRAY2RGB)
+    visBordesCopa = cv2.cvtColor(houghCopa["bordes"] * 255, cv2.COLOR_GRAY2RGB)
     visHoughCopa = visBordesCopa.copy()
-    dibujarElipse(visHoughCopa, hough["elipse_copa"], (0, 255, 255), grosor=3)
+    dibujarElipse(visHoughCopa, houghCopa["elipse"], (0, 255, 255), grosor=3)
 
     figura, ejes = plt.subplots(2, 6, figsize=(23, 8.2), num="4. Mascara inicial, efecto espejo y ajuste Hough")
-    paneles = [
-        (otsu["cierre_r"], "1. Mascara inicial Disco (Otsu)", "gray", (0, 1)),
-        (visBordesDisco, "2. Borde completo Disco", None, None),
-        (visMitadDisco, f"3. Mitad {lado} (x {condicion} {hough['x_corte_r']})", None, None),
-        (visEspejoDisco, "4. Efecto espejo (guia simetrica)", None, None),
-        (visHoughDisco, "5. Ajuste Hough (Disco)", None, None),
-        (hough["mascara_elip_r"], "6. Mascara final Hough (Disco)", "gray", (0, 1)),
-        (otsu["cierre_g"], "1. Mascara inicial Copa", "gray", (0, 1)),
+    mostrarPaneles(ejes, [
+        (disco["disco"], "1. Mascara inicial Disco (Otsu)", "gray", (0, 1)),
+        (visBordes, "2. Borde completo Disco", None, None),
+        (visMitad, f"3. Mitad {lado} (x {condicion} {houghDisco['x_corte']})", None, None),
+        (visEspejo, "4. Efecto espejo (guia simetrica)", None, None),
+        (visHough, "5. Ajuste Hough (Disco)", None, None),
+        (houghDisco["mascara"], "6. Mascara final Hough (Disco)", "gray", (0, 1)),
+        (copa["copa"], "1. Mascara inicial Copa", "gray", (0, 1)),
         (visBordesCopa, "2. Borde completo Copa", None, None),
         (visBordesCopa, "3. Borde usado en Copa (sin espejo)", None, None),
         (visBordesCopa, "4. Contorno guia Copa (sin espejo)", None, None),
         (visHoughCopa, "5. Contorno + Hough Elipse (Copa)", None, None),
-        (hough["mascara_elip_g"], "6. Mascara final Hough (Copa)", "gray", (0, 1)),
-    ]
-
-    for eje, (imagen, titulo, mapaColor, rango) in zip(ejes.ravel(), paneles):
-        opciones = {"vmin": rango[0], "vmax": rango[1]} if rango else {}
-        eje.imshow(imagen, cmap=mapaColor, **opciones)
-        eje.set_title(titulo, fontsize=9.5)
-
+        (houghCopa["mascara"], "6. Mascara final Hough (Copa)", "gray", (0, 1)),
+    ], tamLetra=9.5)
     return finalizarFigura(figura, ejes)
 
 
-'''Crea la figura 3 de V2 mostrando el ajuste de la elipse del disco paso a paso.'''
-def crearFiguraHoughDiscoV2(otsuDisco, houghDisco):
+def crearFigurasV1(res, tamCierreVasos):
+    """Las 6 figuras de la Variante 1."""
+    imgRgb, loc = res["img_rgb"], res["loc"]
+    roiRgb = loc["roi_rgb"]
+    gtDiscoRoi = recortar(res["gt_disco"], loc["caja_roi"])
+    gtCopaRoi = recortar(res["gt_copa"], loc["caja_roi"])
+    disco, copa = res["disco"], res["copa"]
+    houghDisco, houghCopa = res["hough_disco"], res["hough_copa"]
+    metOtsu, metFinal = res["metricas_otsu"], res["metricas_final"]
+
+    return {
+        "1_canales_iluminacion_y_roi.png": crearFiguraCanalesYRoi(imgRgb, loc),
+        "2_segmentacion_disco_otsu.png": crearFiguraDiscoOtsu(imgRgb, loc, gtDiscoRoi, disco),
+        "3_preprocesado_y_segmentacion_copa.png": crearFiguraCopaOtsu(roiRgb, gtDiscoRoi, gtCopaRoi, disco, copa, tamCierreVasos),
+        "4_bordes_y_hough.png": crearFiguraBordesYHough(disco, copa, houghDisco, houghCopa),
+        "5_hough_vs_gt.png": crearFiguraResultadoVsGt(
+            roiRgb, gtDiscoRoi, gtCopaRoi, houghDisco["elipse"], houghCopa["elipse"], houghDisco["mascara"], houghCopa["mascara"],
+        ),
+        "6_validacion_fronteras.png": figuraValidacionFronteras(
+            roiRgb,
+            [
+                (disco["disco"], gtDiscoRoi, metOtsu["disco"], "Disco - Otsu (Cierre)"),
+                (houghDisco["mascara"], gtDiscoRoi, metFinal["disco"], "Disco - Hough Elipses"),
+                (copa["copa"], gtCopaRoi, metOtsu["copa"], "Copa - Otsu (Cierre)"),
+                (houghCopa["mascara"], gtCopaRoi, metFinal["copa"], "Copa - Hough Elipses"),
+            ],
+            2, 2, (14, 12), "6. Validacion de fronteras (Error en pixeles)", 0.92, [0.93, 0.15, 0.02, 0.7],
+        ),
+    }
+
+
+# ---------------------------------------------------------------- Figuras de la Variante 2
+
+def crearFiguraHoughDiscoV2(disco, houghDisco):
+    """Figura 3 (V2): mascara del disco, espejo de la mitad limpia y elipse de Hough."""
     lado = houghDisco["lado_guia"]
     condicion = ">=" if lado == "derecha" else "<="
-    xCorte = houghDisco["x_corte_r"]
-
-    visBordes = cv2.cvtColor(houghDisco["bordes_r"] * 255, cv2.COLOR_GRAY2RGB)
-    visMitad = cv2.cvtColor(houghDisco["bordes_r_mitad"] * 255, cv2.COLOR_GRAY2RGB)
-    cv2.line(visMitad, (xCorte, 0), (xCorte, visMitad.shape[0] - 1), (255, 0, 0), 2)
-
-    visEspejo = cv2.cvtColor(houghDisco["bordes_r_guia"] * 255, cv2.COLOR_GRAY2RGB)
-    cv2.line(visEspejo, (xCorte, 0), (xCorte, visEspejo.shape[0] - 1), (255, 0, 0), 1)
-
-    visHough = cv2.cvtColor(houghDisco["bordes_r_guia"] * 255, cv2.COLOR_GRAY2RGB)
-    dibujarElipse(visHough, houghDisco["elipse_disco"], (255, 255, 0), grosor=3)
+    visBordes, visMitad, visEspejo, visHough = panelesEspejoDisco(houghDisco)
 
     figura, ejes = plt.subplots(2, 3, figsize=(16.5, 10), num="3. Disco: mascara inicial, efecto espejo y ajuste Hough")
-    paneles = [
-        (otsuDisco["cierre_r"], "1. Mascara inicial del disco (Otsu + cierre)", "gray", (0, 1)),
+    mostrarPaneles(ejes, [
+        (disco["disco"], "1. Mascara inicial del disco (Otsu + cierre)", "gray", (0, 1)),
         (visBordes, "2. Contorno binario completo (1 px)", None, None),
-        (visMitad, f"3. Mitad limpia {lado} (x {condicion} {xCorte})", None, None),
+        (visMitad, f"3. Mitad limpia {lado} (x {condicion} {houghDisco['x_corte']})", None, None),
         (visEspejo, "4. Efecto espejo (guia simetrica reflejada)", None, None),
         (visHough, "5. Ajuste de elipse por Hough sobre guia", None, None),
-        (houghDisco["mascara_elip_r"], "6. Mascara final del disco (Elipse Hough)", "gray", (0, 1)),
-    ]
-    for eje, (imagen, titulo, mapaColor, rango) in zip(ejes.ravel(), paneles):
-        opciones = {"vmin": rango[0], "vmax": rango[1]} if rango else {}
-        eje.imshow(imagen, cmap=mapaColor, **opciones)
-        eje.set_title(titulo, fontsize=10.5)
-
+        (houghDisco["mascara"], "6. Mascara final del disco (Elipse Hough)", "gray", (0, 1)),
+    ], tamLetra=10.5)
     return finalizarFigura(figura, ejes)
 
 
-'''Crea la figura 5 comparando las mascaras y elipses finales frente al Ground Truth.'''
-def crearFiguraHoughVsGt(loc, hough):
-    roiRgb = loc["roi_rgb"]
-    contornosGtDisco, _ = cv2.findContours(loc["roi_gt_disco"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    contornosGtCopa, _ = cv2.findContours(loc["roi_gt_copa"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-
-    mascaraGtVis = combinarMascarasVis(loc["roi_gt_disco"], loc["roi_gt_copa"])
-    mascaraElipVis = combinarMascarasVis(hough["mascara_elip_r"], hough["mascara_elip_g"])
-
-    comparacionElipses = roiRgb.copy()
-    cv2.drawContours(comparacionElipses, contornosGtDisco, -1, (255, 0, 255), 3)
-    cv2.drawContours(comparacionElipses, contornosGtCopa, -1, (0, 255, 0), 3)
-    dibujarElipse(comparacionElipses, hough["elipse_disco"], (255, 255, 0), grosor=3)
-    dibujarElipse(comparacionElipses, hough["elipse_copa"], (0, 255, 255), grosor=3)
-
-    figura, ejes = plt.subplots(1, 3, figsize=(18, 6), num="5. Hough Elipses vs Ground Truth (ROI)")
-    ejes[0].imshow(mascaraGtVis, cmap="gray", vmin=0, vmax=255)
-    ejes[0].set_title("Ground Truth (Disco gris, Copa blanca)")
-    ejes[1].imshow(mascaraElipVis, cmap="gray", vmin=0, vmax=255)
-    ejes[1].set_title("Hough Elipses (Disco gris, Copa blanca)")
-    ejes[2].imshow(comparacionElipses)
-    ejes[2].set_title("Comparacion de bordes: Hough Elipses vs GT")
-    anadirLeyenda(ejes[2], "Hough Elipse Disco", "Hough Elipse Copa")
-
-    return finalizarFigura(figura, ejes)
-
-
-'''Crea la figura 6 de V1 con los mapas de error en pixeles sobre las fronteras de disco y copa.'''
-def crearFiguraValidacionFronteras(loc, otsu, hough, metricasOtsu, metricasHough):
-    if metricasOtsu is None or metricasHough is None:
-        return None
-
-    roiRgb = loc["roi_rgb"]
-    figura, ejes = plt.subplots(2, 2, figsize=(14, 12), num="6. Validacion de fronteras (Error en pixeles)")
-    paneles = [
-        (ejes[0, 0], otsu["cierre_r"], loc["roi_gt_disco"], metricasOtsu["disco"], "Disco - Otsu (Cierre)"),
-        (ejes[0, 1], hough["mascara_elip_r"], loc["roi_gt_disco"], metricasHough["disco"], "Disco - Hough Elipses"),
-        (ejes[1, 0], otsu["cierre_g"], loc["roi_gt_copa"], metricasOtsu["copa"], "Copa - Otsu (Cierre)"),
-        (ejes[1, 1], hough["mascara_elip_g"], loc["roi_gt_copa"], metricasHough["copa"], "Copa - Hough Elipses"),
-    ]
-    mapaColorRef = None
-    for eje, predRoi, gtRoi, metrica, titulo in paneles:
-        puntos = dibujarPanelFrontera(eje, roiRgb, predRoi, gtRoi, metrica, titulo, errorMax=40.0)
-        if puntos is not None:
-            mapaColorRef = puntos
-        eje.axis("off")
-
-    # Reservamos espacio a la derecha para la barra de color compartida
-    figura.tight_layout(rect=[0, 0, 0.92, 1])
-    if mapaColorRef is not None:
-        ejeBarra = figura.add_axes([0.93, 0.15, 0.02, 0.7])
-        barraColor = figura.colorbar(mapaColorRef, cax=ejeBarra)
-        barraColor.set_label("Distancia a frontera GT (pixeles)")
-
-    return figura
-
-
-'''Imprime por consola un titulo de seccion destacado con lineas separadoras.'''
-def imprimirSeccion(titulo, ancho=100):
-    print("\n" + "=" * ancho)
-    print(f"  {titulo}")
-    print("=" * ancho)
-
-
-'''Imprime una tabla formateada por consola; un elemento None inserta una linea divisoria.'''
-def imprimirTabla(cabeceras, filas, alineaciones=None):
-    if alineaciones is None:
-        alineaciones = ["<"] * len(cabeceras)
-
-    # Calculamos el ancho maximo de cada columna
-    anchos = [len(str(c)) for c in cabeceras]
-    for fila in filas:
-        if fila is None:
-            continue
-        for i, valor in enumerate(fila):
-            anchos[i] = max(anchos[i], len(str(valor)))
-
-    bordeFino = "+" + "+".join("-" * (w + 2) for w in anchos) + "+"
-    bordeCabecera = "+" + "+".join("=" * (w + 2) for w in anchos) + "+"
-
-    def formatearFila(celdas):
-        partes = [f" {str(v):{a}{w}} " for v, a, w in zip(celdas, alineaciones, anchos)]
-        return "|" + "|".join(partes) + "|"
-
-    print(bordeFino)
-    print(formatearFila(cabeceras))
-    print(bordeCabecera)
-    for fila in filas:
-        if fila is None:
-            print(bordeFino)
-        else:
-            print(formatearFila(fila))
-    print(bordeFino)
-
-
-'''Crea la figura 4 de V2 con los radios muestreados y las curvas de intensidad RGB y GB.'''
-def crearFiguraPerfilesRadialesCopa(loc, houghDisco, copaRadial, config):
-    roiRgb = loc["roi_rgb"]
-    perfiles = copaRadial["perfiles"]
-    elipseDisco = houghDisco["elipse_disco"]
-    elipseCopa = copaRadial["elipse_copa"]
-    ratioMed = copaRadial["ratio_mediana"]
+def crearFiguraPerfilesRadialesCopa(roiRgb, gtCopaRoi, houghDisco, copa, tamCierre1d, zonaRim):
+    """Figura 4 (V2): radios muestreados, curvas RGB medianas, perfiles (G+B)/2 y efecto del cierre 1D."""
+    perfiles = copa["perfiles"]
+    elipseDisco = houghDisco["elipse"]
+    ratioMed = copa["ratio_mediana"]
+    textoRim = f"{zonaRim[0]:.2f}-{zonaRim[1]:.2f}"
 
     figura, ejes = plt.subplots(2, 2, figsize=(16, 11), num="4. Deteccion de Copa por Perfiles Radiales RGB (V2)")
 
-    # Panel 1: ROI con los radios trazados y los puntos de corte encontrados
+    # Panel 1: ROI con los radios y los puntos de corte
     ejeImg = ejes[0, 0]
     imgRadios = roiRgb.copy()
-    contornosGtCopa, _ = cv2.findContours(loc["roi_gt_copa"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    cv2.drawContours(imgRadios, contornosGtCopa, -1, (0, 255, 0), 2)
+    cv2.drawContours(imgRadios, contornos(gtCopaRoi), -1, (0, 255, 0), 2)
     dibujarElipse(imgRadios, elipseDisco, (255, 255, 0), grosor=2)
-    dibujarElipse(imgRadios, elipseCopa, (0, 255, 255), grosor=3)
+    dibujarElipse(imgRadios, copa["elipse_copa"], (0, 255, 255), grosor=3)
     ejeImg.imshow(imgRadios)
-
     if elipseDisco is not None:
         xc, yc = elipseDisco[0], elipseDisco[1]
         for perfil in perfiles:
             ejeImg.plot([xc, perfil["x_fin"]], [yc, perfil["y_fin"]], color="white", lw=1.0, alpha=0.65)
             ejeImg.scatter([perfil["x_copa"]], [perfil["y_copa"]], c="cyan", s=28, edgecolors="black", linewidths=0.5, zorder=5)
         ejeImg.scatter([xc], [yc], c="yellow", s=90, marker="*", edgecolors="black", zorder=6)
-
-    ejeImg.set_title(
-        f"Radios en mitad {copaRadial['lado_radios']} ({len(perfiles)} radios) | "
-        f"Ratio copa/disco = {ratioMed:.3f}",
-        fontsize=10,
-    )
+    ejeImg.set_title(f"Radios en mitad {houghDisco['lado_guia']} ({len(perfiles)} radios) | Ratio copa/disco = {ratioMed:.3f}", fontsize=10)
     anadirLeyenda(ejeImg, "Elipse Disco", "Copa Radial RGB")
     ejeImg.axis("off")
 
@@ -408,134 +374,96 @@ def crearFiguraPerfilesRadialesCopa(loc, houghDisco, copaRadial, config):
 
     rNorm = perfiles[0]["r_norm"]
 
-    # Panel 2: mediana de los canales R, G y B a lo largo del radio normalizado
+    def prepararEje(eje, titulo, etiquetaY):
+        eje.set_title(titulo, fontsize=10)
+        eje.set_xlabel("Radio normalizado (r / R_disco)")
+        eje.set_ylabel(etiquetaY)
+        eje.set_xlim(0.0, 1.0)
+        eje.grid(True, alpha=0.3)
+        eje.legend(loc="lower left", fontsize=8)
+
+    # Panel 2: mediana de R, G y B a lo largo del radio
     ejeRgb = ejes[0, 1]
-    medR = np.median([p["R_limpio"] for p in perfiles], axis=0)
-    medG = np.median([p["G_limpio"] for p in perfiles], axis=0)
-    medB = np.median([p["B_limpio"] for p in perfiles], axis=0)
-
-    ejeRgb.axvspan(0.78, 0.92, color="orange", alpha=0.18, label="Zona estable del rim (0.78-0.92)")
-    ejeRgb.plot(rNorm, medR, color="red", lw=2.2, label="Canal R (sin venas)")
-    ejeRgb.plot(rNorm, medG, color="green", lw=2.2, label="Canal G (sin venas)")
-    ejeRgb.plot(rNorm, medB, color="blue", lw=2.2, label="Canal B (sin venas)")
+    ejeRgb.axvspan(zonaRim[0], zonaRim[1], color="orange", alpha=0.18, label=f"Zona estable del rim ({textoRim})")
+    for canal, color in [("R", "red"), ("G", "green"), ("B", "blue")]:
+        mediana = np.median([p[f"{canal}_limpio"] for p in perfiles], axis=0)
+        ejeRgb.plot(rNorm, mediana, color=color, lw=2.2, label=f"Canal {canal} (sin venas)")
     ejeRgb.axvline(ratioMed, color="darkcyan", ls="--", lw=2.0, label=f"Borde copa detectado ({ratioMed:.2f})")
-    ejeRgb.set_title("Patron radial RGB mediano (centro del disco = 0 -> borde = 1)", fontsize=10)
-    ejeRgb.set_xlabel("Radio normalizado (r / R_disco)")
-    ejeRgb.set_ylabel("Intensidad (0-255)")
-    ejeRgb.set_xlim(0.0, 1.0)
-    ejeRgb.grid(True, alpha=0.3)
-    ejeRgb.legend(loc="lower left", fontsize=8)
+    prepararEje(ejeRgb, "Patron radial RGB mediano (centro del disco = 0 -> borde = 1)", "Intensidad (0-255)")
 
-    # Panel 3: curvas individuales (G+B)/2 de cada radio y su mediana
+    # Panel 3: perfiles (G+B)/2 de cada radio y su mediana
     ejeGb = ejes[1, 0]
-    medGb = np.median([p["GB_limpio"] for p in perfiles], axis=0)
-    ejeGb.axvspan(0.78, 0.92, color="orange", alpha=0.18, label="Zona estable del rim")
+    ejeGb.axvspan(zonaRim[0], zonaRim[1], color="orange", alpha=0.18, label="Zona estable del rim")
     for perfil in perfiles:
         ejeGb.plot(rNorm, perfil["GB_limpio"], color="steelblue", lw=1.0, alpha=0.45)
         ejeGb.scatter([perfil["radio_rel"]], [perfil["umbral"]], color="darkcyan", s=18, alpha=0.7)
-    ejeGb.plot(rNorm, medGb, color="navy", lw=2.5, label="Mediana (G+B)/2")
+    ejeGb.plot(rNorm, np.median([p["GB_limpio"] for p in perfiles], axis=0), color="navy", lw=2.5, label="Mediana (G+B)/2")
     ejeGb.axvline(ratioMed, color="darkcyan", ls="--", lw=2.0, label=f"Mediana corte ({ratioMed:.2f})")
-    ejeGb.set_title("Perfiles individuales (G+B)/2 y corte desde el rim hacia el centro", fontsize=10)
-    ejeGb.set_xlabel("Radio normalizado (r / R_disco)")
-    ejeGb.set_ylabel("Intensidad (G + B) / 2")
-    ejeGb.set_xlim(0.0, 1.0)
-    ejeGb.grid(True, alpha=0.3)
-    ejeGb.legend(loc="lower left", fontsize=8)
+    prepararEje(ejeGb, "Perfiles individuales (G+B)/2 y corte desde el rim hacia el centro", "Intensidad (G + B) / 2")
 
-    # Panel 4: efecto del cierre 1D sobre el radio mas afectado por venas
+    # Panel 4: efecto del cierre 1D en el radio mas afectado por venas
     ejeVenas = ejes[1, 1]
     masVenas = max(perfiles, key=lambda p: float(np.max(p["G_limpio"] - p["G"])))
-    gbCrudo = 0.5 * (masVenas["G"] + masVenas["B"])
-    ejeVenas.plot(rNorm, gbCrudo, color="gray", lw=1.5, ls=":", label="Perfil (G+B)/2 original (con venas)")
-    ejeVenas.plot(rNorm, masVenas["GB_limpio"], color="teal", lw=2.2, label=f"Tras cierre 1D ({config.get('tam_cierre_1d', 11)} muestras)")
+    ejeVenas.plot(rNorm, 0.5 * (masVenas["G"] + masVenas["B"]), color="gray", lw=1.5, ls=":", label="Perfil (G+B)/2 original (con venas)")
+    ejeVenas.plot(rNorm, masVenas["GB_limpio"], color="teal", lw=2.2, label=f"Tras cierre 1D ({tamCierre1d} muestras)")
     ejeVenas.axhline(masVenas["nivel_rim"], color="orange", ls="--", lw=1.3, label=f"Nivel estable rim ({masVenas['nivel_rim']:.0f})")
     ejeVenas.axhline(masVenas["umbral"], color="crimson", ls="-.", lw=1.3, label=f"Umbral corte ({masVenas['umbral']:.0f})")
     ejeVenas.axvline(masVenas["radio_rel"], color="darkcyan", ls="--", lw=1.8, label=f"Corte en este radio ({masVenas['radio_rel']:.2f})")
-    ejeVenas.set_title(f"Efecto del cierre 1D y umbral (radio a {masVenas['angulo_deg']:.0f} grados)", fontsize=10)
-    ejeVenas.set_xlabel("Radio normalizado (r / R_disco)")
-    ejeVenas.set_ylabel("Intensidad (G + B) / 2")
-    ejeVenas.set_xlim(0.0, 1.0)
-    ejeVenas.grid(True, alpha=0.3)
-    ejeVenas.legend(loc="lower left", fontsize=8)
+    prepararEje(ejeVenas, f"Efecto del cierre 1D y umbral (radio a {masVenas['angulo_deg']:.0f} grados)", "Intensidad (G + B) / 2")
 
     figura.tight_layout()
     return figura
 
 
-'''Crea la figura 6 de V2 con el error en pixeles en las fronteras de disco y copa.'''
-def crearFiguraValidacionFronterasV2(loc, otsuDisco, houghDisco, copaRadial, metricasOtsuDisco, metricasFinal):
-    if metricasFinal is None:
-        return None
-
+def crearFigurasV2(res, tamCierre1d, zonaRim):
+    """Las 6 figuras de la Variante 2."""
+    imgRgb, loc = res["img_rgb"], res["loc"]
     roiRgb = loc["roi_rgb"]
-    figura, ejes = plt.subplots(1, 3, figsize=(19, 6), num="6. Validacion de fronteras (V2 - Error en pixeles)")
-    paneles = [
-        (ejes[0], otsuDisco["cierre_r"], loc["roi_gt_disco"], metricasOtsuDisco["disco"], "Disco - Otsu (Cierre)"),
-        (ejes[1], houghDisco["mascara_elip_r"], loc["roi_gt_disco"], metricasFinal["disco"], "Disco - Hough Elipses"),
-        (ejes[2], copaRadial["mascara_copa"], loc["roi_gt_copa"], metricasFinal["copa"], "Copa - Perfiles Radiales RGB"),
-    ]
-    mapaColorRef = None
-    for eje, predRoi, gtRoi, metrica, titulo in paneles:
-        puntos = dibujarPanelFrontera(eje, roiRgb, predRoi, gtRoi, metrica, titulo, errorMax=40.0)
-        if puntos is not None:
-            mapaColorRef = puntos
-        eje.axis("off")
+    gtDiscoRoi = recortar(res["gt_disco"], loc["caja_roi"])
+    gtCopaRoi = recortar(res["gt_copa"], loc["caja_roi"])
+    disco, houghDisco, copa = res["disco"], res["hough_disco"], res["copa"]
+    metOtsu, metFinal = res["metricas_otsu"], res["metricas_final"]
 
-    figura.tight_layout(rect=[0, 0, 0.93, 1])
-    if mapaColorRef is not None:
-        ejeBarra = figura.add_axes([0.94, 0.15, 0.015, 0.7])
-        barraColor = figura.colorbar(mapaColorRef, cax=ejeBarra)
-        barraColor.set_label("Distancia a frontera GT (pixeles)")
-
-    return figura
-
-
-'''Genera el diccionario con las 6 figuras completas de la Variante 2.'''
-def crearFigurasV2(imgRgb, loc, otsuDisco, houghDisco, copaRadial, metricasOtsuDisco=None, metricasFinal=None, config=None):
-    config = config or {}
-    houghComb = {
-        "elipse_disco": houghDisco["elipse_disco"],
-        "elipse_copa": copaRadial["elipse_copa"],
-        "mascara_elip_r": houghDisco["mascara_elip_r"],
-        "mascara_elip_g": copaRadial["mascara_copa"],
-    }
     return {
-        "1_canales_iluminacion_y_roi.png": crearFiguraCanalesYRoi(imgRgb, loc, config),
-        "2_segmentacion_disco_otsu.png": crearFiguraDiscoOtsu(loc, otsuDisco, config),
-        "3_espejo_y_hough_disco.png": crearFiguraHoughDiscoV2(otsuDisco, houghDisco),
-        "4_perfiles_radiales_rgb_copa.png": crearFiguraPerfilesRadialesCopa(loc, houghDisco, copaRadial, config),
-        "5_resultado_vs_gt.png": crearFiguraHoughVsGt(loc, houghComb),
-        "6_validacion_fronteras.png": crearFiguraValidacionFronterasV2(
-            loc, otsuDisco, houghDisco, copaRadial, metricasOtsuDisco, metricasFinal,
+        "1_canales_iluminacion_y_roi.png": crearFiguraCanalesYRoi(imgRgb, loc),
+        "2_segmentacion_disco_otsu.png": crearFiguraDiscoOtsu(imgRgb, loc, gtDiscoRoi, disco),
+        "3_espejo_y_hough_disco.png": crearFiguraHoughDiscoV2(disco, houghDisco),
+        "4_perfiles_radiales_rgb_copa.png": crearFiguraPerfilesRadialesCopa(roiRgb, gtCopaRoi, houghDisco, copa, tamCierre1d, zonaRim),
+        "5_resultado_vs_gt.png": crearFiguraResultadoVsGt(
+            roiRgb, gtDiscoRoi, gtCopaRoi, houghDisco["elipse"], copa["elipse_copa"], houghDisco["mascara"], copa["mascara_copa"],
+        ),
+        "6_validacion_fronteras.png": figuraValidacionFronteras(
+            roiRgb,
+            [
+                (disco["disco"], gtDiscoRoi, metOtsu["disco"], "Disco - Otsu (Cierre)"),
+                (houghDisco["mascara"], gtDiscoRoi, metFinal["disco"], "Disco - Hough Elipses"),
+                (copa["mascara_copa"], gtCopaRoi, metFinal["copa"], "Copa - Perfiles Radiales RGB"),
+            ],
+            1, 3, (19, 6), "6. Validacion de fronteras (V2 - Error en pixeles)", 0.93, [0.94, 0.15, 0.015, 0.7],
         ),
     }
 
 
-'''Dibuja la curva ROC para uno o varios lotes marcando el punto de corte elegido.'''
-def crearFiguraCurvaRoc(curvasPorLote, titulo="Curva ROC - Deteccion de Glaucoma por CDR"):
+# ---------------------------------------------------------------- Figuras de evaluacion (evaluar.py)
+
+def crearFiguraCurvaRoc(curvasPorLote, titulo):
+    """Curva ROC de uno o varios lotes marcando el punto de corte elegido."""
     figura, eje = plt.subplots(figsize=(8.2, 6.5), num=titulo)
     eje.plot([0.0, 1.0], [0.0, 1.0], color="gray", ls="--", lw=1.4, label="Azar (ROC-AUC = 0.500)")
 
     paleta = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd"]
     for idx, item in enumerate(curvasPorLote):
         color = paleta[idx % len(paleta)]
-        roc = item["roc"]
-        clas = item["clasificacion"]
-        nombre = item["nombre"]
-        etiqueta = f"{nombre} (ROC-AUC = {roc['auc']:.3f})"
-        eje.plot(roc["fpr"], roc["tpr"], color=color, lw=2.4, label=etiqueta)
+        roc, clas, nombre = item["roc"], item["clasificacion"], item["nombre"]
+        eje.plot(roc["fpr"], roc["tpr"], color=color, lw=2.4, label=f"{nombre} (ROC-AUC = {roc['auc']:.3f})")
 
-        # Marcamos sobre la curva el punto exacto correspondiente al umbral de CDR
-        if clas is not None and not np.isnan(clas["sensibilidad"]) and not np.isnan(clas["especificidad"]):
-            fprOp = 1.0 - clas["especificidad"]
-            tprOp = clas["sensibilidad"]
+        # Punto de la curva que corresponde al umbral de CDR usado
+        if not np.isnan(clas["sensibilidad"]) and not np.isnan(clas["especificidad"]):
+            fprOp, tprOp = 1.0 - clas["especificidad"], clas["sensibilidad"]
             eje.scatter(
-                [fprOp], [tprOp],
-                color=color, s=85, zorder=6, edgecolors="black", linewidths=1.1,
-                label=(
-                    f"  Punto {nombre} (CDR >= {clas['umbral_cdr']:.3f}: "
-                    f"Sens={100 * tprOp:.1f}%, Esp={100 * clas['especificidad']:.1f}%)"
-                ),
+                [fprOp], [tprOp], color=color, s=85, zorder=6, edgecolors="black", linewidths=1.1,
+                label=(f"  Punto {nombre} (CDR >= {clas['umbral_cdr']:.3f}: "
+                       f"Sens={100 * tprOp:.1f}%, Esp={100 * clas['especificidad']:.1f}%)"),
             )
 
     eje.set_xlim(-0.02, 1.02)
@@ -549,49 +477,33 @@ def crearFiguraCurvaRoc(curvasPorLote, titulo="Curva ROC - Deteccion de Glaucoma
     return figura
 
 
-'''Dibuja la matriz de confusion (VP, VN, FP, FN) con conteos y porcentajes por lote.'''
-def crearFiguraMatrizConfusion(lotesClasificacion, titulo="Matriz de Confusion - Deteccion de Glaucoma"):
+def crearFiguraMatrizConfusion(lotesClasificacion, titulo):
+    """Matriz de confusion de cada lote con conteos y porcentajes (sobre su clase y sobre el total)."""
     numLotes = len(lotesClasificacion)
-    ancho = 6.2 * numLotes + 0.8
-    figura, ejes = plt.subplots(1, numLotes, figsize=(ancho, 5.6), num=titulo)
-    if numLotes == 1:
-        ejes = [ejes]
+    figura, ejes = plt.subplots(1, numLotes, figsize=(6.2 * numLotes + 0.8, 5.6), num=titulo)
+    ejes = np.atleast_1d(ejes)
+
+    def porcentaje(parte, total):
+        return (100.0 * parte / total) if total > 0 else np.nan
 
     for eje, item in zip(ejes, lotesClasificacion):
-        clas = item["clasificacion"]
-        roc = item.get("roc")
-        nombre = item["nombre"]
+        clas, roc, nombre = item["clasificacion"], item["roc"], item["nombre"]
+        nNormal, nGlaucoma, nTotal = clas["n_normal"], clas["n_glaucoma"], clas["n_total"]
 
-        # Filas: clase real [Ojo sano, Glaucoma]; Columnas: prediccion [Ojo sano, Glaucoma]
-        matrizPct = np.array([
-            [clas["pct_vn_clase"], clas["pct_fp_clase"]],
-            [clas["pct_fn_clase"], clas["pct_vp_clase"]],
-        ], dtype=np.float64)
-        etiquetasCelda = [
-            [
-                ("VN", clas["vn"], clas["pct_vn_clase"], clas["pct_vn_total"]),
-                ("FP", clas["fp"], clas["pct_fp_clase"], clas["pct_fp_total"]),
-            ],
-            [
-                ("FN", clas["fn"], clas["pct_fn_clase"], clas["pct_fn_total"]),
-                ("VP", clas["vp"], clas["pct_vp_clase"], clas["pct_vp_total"]),
-            ],
+        # Filas: clase real [Ojo sano, Glaucoma]; columnas: prediccion [Ojo sano, Glaucoma]
+        celdas = [
+            [("VN", clas["vn"], nNormal), ("FP", clas["fp"], nNormal)],
+            [("FN", clas["fn"], nGlaucoma), ("VP", clas["vp"], nGlaucoma)],
         ]
+        matrizPct = np.array([[porcentaje(conteo, nClase) for _, conteo, nClase in fila] for fila in celdas], dtype=np.float64)
 
         eje.imshow(matrizPct, cmap="Blues", vmin=0.0, vmax=100.0)
-        for fila in range(2):
-            for col in range(2):
-                sigla, conteo, pctClase, pctTotal = etiquetasCelda[fila][col]
-                colorTxt = "white" if matrizPct[fila, col] >= 55.0 else "#1a1a1a"
-                texto = (
-                    f"{sigla}: {conteo}\n"
-                    f"({pctClase:.1f}% clase)\n"
-                    f"[{pctTotal:.1f}% total]"
-                )
-                eje.text(
-                    col, fila, texto, ha="center", va="center",
-                    color=colorTxt, fontsize=10.5, fontweight="bold",
-                )
+        for f in range(2):
+            for c in range(2):
+                sigla, conteo, nClase = celdas[f][c]
+                texto = f"{sigla}: {conteo}\n({porcentaje(conteo, nClase):.1f}% clase)\n[{porcentaje(conteo, nTotal):.1f}% total]"
+                eje.text(c, f, texto, ha="center", va="center", fontsize=10.5, fontweight="bold",
+                         color="white" if matrizPct[f, c] >= 55.0 else "#1a1a1a")
 
         eje.set_xticks([0, 1])
         eje.set_xticklabels(["Ojo sano", "Glaucoma"], fontsize=10.5)
@@ -600,7 +512,7 @@ def crearFiguraMatrizConfusion(lotesClasificacion, titulo="Matriz de Confusion -
         eje.set_xlabel("Prediccion del sistema", fontsize=10.5, fontweight="bold")
         eje.set_ylabel("Etiqueta real (GT)", fontsize=10.5, fontweight="bold")
 
-        aucTxt = f" | AUC={roc['auc']:.3f}" if (roc is not None and not np.isnan(roc["auc"])) else ""
+        aucTxt = f" | AUC={roc['auc']:.3f}" if not np.isnan(roc["auc"]) else ""
         eje.set_title(
             f"{nombre} (CDR >= {clas['umbral_cdr']:.3f})\n"
             f"Exact.={100 * clas['exactitud']:.1f}% | Sens.={100 * clas['sensibilidad']:.1f}% | "
@@ -611,16 +523,3 @@ def crearFiguraMatrizConfusion(lotesClasificacion, titulo="Matriz de Confusion -
     figura.suptitle(titulo, fontsize=12.5, fontweight="bold", y=1.01)
     figura.tight_layout()
     return figura
-
-
-'''Genera el diccionario con las 6 figuras completas de la Variante 1.'''
-def crearFiguras(imgRgb, loc, otsu, hough, metricasOtsu=None, metricasHough=None, config=None):
-    config = config or {}
-    return {
-        "1_canales_iluminacion_y_roi.png": crearFiguraCanalesYRoi(imgRgb, loc, config),
-        "2_segmentacion_disco_otsu.png": crearFiguraDiscoOtsu(loc, otsu, config),
-        "3_preprocesado_y_segmentacion_copa.png": crearFiguraCopaOtsu(loc, otsu, config),
-        "4_bordes_y_hough.png": crearFiguraBordesYHough(hough, otsu=otsu),
-        "5_hough_vs_gt.png": crearFiguraHoughVsGt(loc, hough),
-        "6_validacion_fronteras.png": crearFiguraValidacionFronteras(loc, otsu, hough, metricasOtsu, metricasHough),
-    }

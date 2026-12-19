@@ -3,285 +3,223 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from auxiliares import (
+    TAM_APERTURA,
+    TAM_CIERRE,
+    TOLERANCIA_FRONTERA_PX,
     bordesGuiaMitadLimpia,
     calcularUmbralOtsu,
-    cargarEtiquetasIndice,
     cargarImagenYgt,
     componentePrincipal,
     dibujarElipse,
-    envolventeConvexaMascara,
     extraerBordesBinarios,
     guardarEjecucion,
     houghElipse,
     limpiarBordes,
     localizarYrecortarRoi,
-    preprocesarCanalCopa,
 )
-from metricas import clasificarGlaucomaCdr, evaluarLocalizacion, evaluarSegmentacion
-from visualizacion import crearFiguras, imprimirSeccion, imprimirTabla
+from metricas import evaluarLocalizacion, evaluarSegmentacion
+from visualizacion import crearFigurasV1, imprimirDiagnostico, imprimirElipse, imprimirMetricas
 
 
-# Configuracion general de la Variante 1 (Otsu + Convex Hull + Hough)
+# Variante 1: disco por Otsu + copa por Otsu sobre (G+B)/2 preprocesado + Convex Hull + Hough
 RUTA_IMAGEN = "./VA_P2_Public_Dataset/Images/g0007.jpg"
-CARPETA_MASCARAS = "./VA_P2_Public_Dataset/Masks"
-RUTA_INDEX = "./VA_P2_Public_Dataset/index.json"
-CARPETA_SALIDA = "ejecuciones"
-ETIQUETA_METODO = "v1_otsu_convex_hull_hough"
-UMBRAL_CDR_GLAUCOMA = 0.4701
-
 ESPEJO_HORIZONTAL = False
-SIGMA_GAUSS = 50
-SIGMA_FONDO = 150
-UMBRAL_FOV = 10
-TAM_ROI = 600
-TAM_APERTURA = 15
-TAM_CIERRE = 50
-TOLERANCIA_FRONTERA_PX = 5.0
+ETIQUETA_METODO = "v1_otsu_convex_hull_hough"
+UMBRAL_CDR_GLAUCOMA = 0.4701   # Umbral de Youden calibrado en dev
 
-# Parametros especificos para la segmentacion de la copa en V1
-CANAL_COPA = "GB"
-TAM_CIERRE_VASOS = 60
-SIGMA_CENTRO_COPA = 0.25
+TAM_CIERRE_VASOS = 60          # Cierre en grises que rellena las venas antes del Otsu de la copa
+SIGMA_CENTRO_COPA = 0.25       # Anchura de la ponderacion por cercania al centro del disco (en radios)
 
 
-'''Segmenta primero el disco en el canal R corregido y despues la copa dentro de ese disco.'''
-def segmentarOtsuDosEtapas(roiR, roiG, roiB, tamApertura=TAM_APERTURA, tamCierre=TAM_CIERRE,
-                           centroRoi=None, roiFov=None, canalCopa=CANAL_COPA,
-                           tamCierreVasos=TAM_CIERRE_VASOS):
-    kernelApertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tamApertura, tamApertura))
-    kernelCierre = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (tamCierre, tamCierre))
-    mascaraValidaR = roiFov if roiFov is not None else (roiR > UMBRAL_FOV)
+def segmentarDisco(roiR, roiFov, centroRoi):
+    """Disco: Otsu en R corregido -> apertura -> limpiar bordes -> cierre -> componente principal."""
+    kernelApertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (TAM_APERTURA, TAM_APERTURA))
+    kernelCierre = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (TAM_CIERRE, TAM_CIERRE))
 
-    # Etapa 1 (Disco): Otsu -> apertura -> limpiar bordes -> cierre -> componente principal
-    umbralR = calcularUmbralOtsu(roiR, mascaraValidaR)
-    mascaraR = ((roiR > umbralR) & mascaraValidaR).astype(np.uint8)
-    aperturaRSinLimpiar = cv2.morphologyEx(mascaraR, cv2.MORPH_OPEN, kernelApertura)
-    aperturaR = limpiarBordes(aperturaRSinLimpiar, centroRoi=centroRoi)
-    cierreRSinFiltrar = cv2.morphologyEx(aperturaR, cv2.MORPH_CLOSE, kernelCierre)
-    cierreR = componentePrincipal(cierreRSinFiltrar)
-
-    # Etapa 2 (Copa): borramos vasos y quitamos la rampa de brillo dentro del disco antes de Otsu
-    prep = preprocesarCanalCopa(roiG, roiB, cierreR, canalCopa=canalCopa, tamCierreVasos=tamCierreVasos)
-    roiCopaPreparada = prep["copa_preparada"]
-
-    umbralG = calcularUmbralOtsu(roiCopaPreparada, cierreR == 1)
-    mascaraG = ((roiCopaPreparada > umbralG) & (cierreR == 1)).astype(np.uint8)
-    aperturaGSinLimpiar = cv2.morphologyEx(mascaraG, cv2.MORPH_OPEN, kernelApertura)
-    aperturaG = limpiarBordes(aperturaGSinLimpiar, centroRoi=centroRoi)
-
-    # Aplicamos envolvente convexa sobre la apertura recortada al disco para rellenar mordiscos de venas
-    cierreG = envolventeConvexaMascara(aperturaG, mascaraLimite=cierreR)
+    umbral = calcularUmbralOtsu(roiR, roiFov)
+    mascaraOtsu = ((roiR > umbral) & roiFov).astype(np.uint8)
+    aperturaSinLimpiar = cv2.morphologyEx(mascaraOtsu, cv2.MORPH_OPEN, kernelApertura)
+    # Se limpian los bordes antes del cierre para que el cierre no pegue esas manchas al disco
+    apertura = limpiarBordes(aperturaSinLimpiar, centroRoi)
+    cierreSinFiltrar = cv2.morphologyEx(apertura, cv2.MORPH_CLOSE, kernelCierre)
+    disco = componentePrincipal(cierreSinFiltrar)
 
     return {
-        "umbral_r": umbralR,
-        "mascara_r": mascaraR,
-        "apertura_r_sin_limpiar": aperturaRSinLimpiar,
-        "apertura_r": aperturaR,
-        "cierre_r_sin_filtrar": cierreRSinFiltrar,
-        "cierre_r": cierreR,
-        "canal_copa_base_disco": prep["canal_base_disco"],
-        "canal_copa_sin_vasos_disco": prep["sin_vasos_disco"],
-        "plano_en_disco": prep["plano_en_disco"],
-        "coefs_rampa": prep["coefs_rampa"],
-        "roi_copa_preparada": roiCopaPreparada,
-        "umbral_g": umbralG,
-        "mascara_g": mascaraG,
-        "apertura_g": aperturaG,
-        "cierre_g": cierreG,
+        "umbral": umbral,
+        "mascara_otsu": mascaraOtsu,
+        "apertura_sin_limpiar": aperturaSinLimpiar,
+        "apertura": apertura,
+        "cierre_sin_filtrar": cierreSinFiltrar,
+        "disco": disco,
     }
 
 
-'''Extrae bordes binarios y ajusta elipses por Hough para disco (guia simetrica) y copa.'''
-def ajustarHough(cierreR, cierreG, usarMitadDerecha=True, sigmaCentroCopa=SIGMA_CENTRO_COPA):
-    bordesR = extraerBordesBinarios(cierreR)
-    bordesG = extraerBordesBinarios(cierreG)
+def quitarRampaEnMascara(canalGris, mascaraDisco):
+    """Ajusta un plano de brillo a(x-xc) + b(y-yc) + c dentro del disco y resta su inclinacion."""
+    dentro = mascaraDisco > 0
+    filas, cols = np.nonzero(dentro)
+    planoEnDisco = np.full(canalGris.shape, np.nan, dtype=np.float32)
+    if cols.size < 10:
+        return canalGris * mascaraDisco, planoEnDisco, (0.0, 0.0, 0.0)
 
-    # Para el disco reflejamos solo la mitad orientada al centro del ojo (menos afectada por vasos)
-    bordesRMitad, bordesRGuia, xCorteR = bordesGuiaMitadLimpia(bordesR, cierreR, usarMitadDerecha)
-    elipseDisco = houghElipse(bordesRGuia)
+    # Minimos cuadrados con los pixeles del disco
+    xc, yc = float(cols.mean()), float(filas.mean())
+    matriz = np.column_stack([cols - xc, filas - yc, np.ones_like(cols, dtype=np.float32)])
+    coef, _, _, _ = np.linalg.lstsq(matriz, canalGris[dentro].astype(np.float32), rcond=None)
+    pendienteX, pendienteY, nivelBase = float(coef[0]), float(coef[1]), float(coef[2])
 
-    # Para la copa usamos el contorno completo ponderando los votos segun cercania al centro del disco
+    mallaY, mallaX = np.mgrid[0:canalGris.shape[0], 0:canalGris.shape[1]]
+    planoInclinado = pendienteX * (mallaX - xc) + pendienteY * (mallaY - yc)
+    planoEnDisco[dentro] = (planoInclinado + nivelBase)[dentro]
+
+    # Restamos solo la pendiente y reescalamos el interior del disco a 0..255
+    corregida = canalGris.astype(np.float32) - planoInclinado
+    minVal = float(corregida[dentro].min())
+    maxVal = float(corregida[dentro].max())
+    if maxVal - minVal < 1e-3:
+        return canalGris * mascaraDisco, planoEnDisco, (pendienteX, pendienteY, nivelBase)
+
+    salida = np.zeros_like(canalGris, dtype=np.uint8)
+    salida[dentro] = np.clip(np.round((corregida[dentro] - minVal) / (maxVal - minVal) * 255.0), 0, 255).astype(np.uint8)
+    return salida, planoEnDisco, (pendienteX, pendienteY, nivelBase)
+
+
+def envolventeConvexaMascara(mascaraBin, mascaraLimite):
+    """Rellena la envolvente convexa de la mascara (las muescas de los vasos) sin salirse de mascaraLimite."""
+    filas, cols = np.nonzero(mascaraBin)
+    if cols.size < 3:
+        return mascaraBin.copy()
+
+    poligono = cv2.convexHull(np.column_stack([cols, filas]).astype(np.int32))
+    envolvente = np.zeros_like(mascaraBin, dtype=np.uint8)
+    cv2.fillConvexPoly(envolvente, poligono, 1)
+    return (envolvente & (mascaraLimite > 0).astype(np.uint8)).astype(np.uint8)
+
+
+def segmentarCopa(roiRgb, mascaraDisco, centroRoi):
+    """Copa: (G+B)/2 -> cierre en grises (sin venas) -> sin rampa -> Otsu dentro del disco -> apertura -> limpiar bordes -> Convex Hull."""
+    _, roiG, roiB = cv2.split(roiRgb)
+
+    # Preprocesado del canal dentro del disco
+    canalBase = np.round((roiG.astype(np.float32) + roiB.astype(np.float32)) * 0.5).astype(np.uint8)
+    kernelVasos = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (TAM_CIERRE_VASOS, TAM_CIERRE_VASOS))
+    sinVasos = cv2.morphologyEx(canalBase, cv2.MORPH_CLOSE, kernelVasos)
+    preparada, planoEnDisco, coefsRampa = quitarRampaEnMascara(sinVasos, mascaraDisco)
+
+    # Otsu restringido al disco: solo compiten rim y copa
+    dentroDisco = mascaraDisco == 1
+    umbral = calcularUmbralOtsu(preparada, dentroDisco)
+    mascaraOtsu = ((preparada > umbral) & dentroDisco).astype(np.uint8)
+    kernelApertura = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (TAM_APERTURA, TAM_APERTURA))
+    apertura = limpiarBordes(cv2.morphologyEx(mascaraOtsu, cv2.MORPH_OPEN, kernelApertura), centroRoi)
+
+    # Sin componente principal: la envolvente vuelve a unir los trozos de copa partidos por una vena
+    copa = envolventeConvexaMascara(apertura, mascaraLimite=mascaraDisco)
+
+    return {
+        "canal_base_disco": canalBase * mascaraDisco,
+        "sin_vasos_disco": sinVasos * mascaraDisco,
+        "plano_en_disco": planoEnDisco,
+        "coefs_rampa": coefsRampa,
+        "preparada": preparada,
+        "umbral": umbral,
+        "mascara_otsu": mascaraOtsu,
+        "apertura": apertura,
+        "copa": copa,
+    }
+
+
+def ajustarElipseDisco(mascaraDisco, usarMitadDerecha):
+    """Ajusta la elipse del disco por Hough sobre la mitad limpia del contorno reflejada en espejo."""
+    bordes = extraerBordesBinarios(mascaraDisco)
+    bordesMitad, bordesGuia, xCorte = bordesGuiaMitadLimpia(bordes, mascaraDisco, usarMitadDerecha)
+    elipse = houghElipse(bordesGuia)
+
+    mascaraElipse = np.zeros_like(mascaraDisco, dtype=np.uint8)
+    dibujarElipse(mascaraElipse, elipse, 1, grosor=-1)
+
+    return {
+        "bordes": bordes,
+        "bordes_mitad": bordesMitad,
+        "bordes_guia": bordesGuia,
+        "x_corte": xCorte,
+        "lado_guia": "derecha" if usarMitadDerecha else "izquierda",
+        "elipse": elipse,
+        "mascara": mascaraElipse,
+    }
+
+
+def ajustarElipseCopa(mascaraCopa, elipseDisco):
+    """Ajusta la elipse de la copa por Hough sobre su contorno completo, favoreciendo centros cercanos al del disco."""
+    bordes = extraerBordesBinarios(mascaraCopa)
     if elipseDisco is not None:
         centroDisco = (elipseDisco[0], elipseDisco[1])
         radioDisco = 0.5 * (elipseDisco[2] + elipseDisco[3])
-        elipseCopa = houghElipse(bordesG, centroRef=centroDisco, radioRef=radioDisco, sigmaRel=sigmaCentroCopa)
+        elipse = houghElipse(bordes, centroRef=centroDisco, radioRef=radioDisco, sigmaRel=SIGMA_CENTRO_COPA)
     else:
-        elipseCopa = houghElipse(bordesG)
+        elipse = houghElipse(bordes)
 
-    mascaraElipR = np.zeros_like(cierreR, dtype=np.uint8)
-    mascaraElipG = np.zeros_like(cierreG, dtype=np.uint8)
-    dibujarElipse(mascaraElipR, elipseDisco, 1, grosor=-1)
-    dibujarElipse(mascaraElipG, elipseCopa, 1, grosor=-1)
-
-    return {
-        "bordes_r": bordesR, "bordes_g": bordesG,
-        "bordes_r_mitad": bordesRMitad,
-        "bordes_r_guia": bordesRGuia,
-        "x_corte_r": xCorteR,
-        "lado_guia": "derecha" if usarMitadDerecha else "izquierda",
-        "elipse_disco": elipseDisco, "elipse_copa": elipseCopa,
-        "mascara_elip_r": mascaraElipR, "mascara_elip_g": mascaraElipG,
-    }
+    mascaraElipse = np.zeros_like(mascaraCopa, dtype=np.uint8)
+    dibujarElipse(mascaraElipse, elipse, 1, grosor=-1)
+    return {"bordes": bordes, "elipse": elipse, "mascara": mascaraElipse}
 
 
-'''Imprime por consola el resumen de parametros, datos extraidos, metricas y diagnostico.'''
-def imprimirResumen(nombreImg, loc, otsu, hough, metricasLoc, metricasOtsu, metricasHough):
-    cx, cy = loc["centro"]
-    x1, y1, x2, y2 = loc["caja_roi"]
-    pendienteX, pendienteY, _ = otsu["coefs_rampa"]
+def procesarImagen(rutaImagen, espejo=ESPEJO_HORIZONTAL, toleranciaPx=TOLERANCIA_FRONTERA_PX):
+    """Ejecuta la Variante 1 completa sobre una imagen y la evalua frente al Ground Truth."""
+    nombreImg, imgRgb, gtDisco, gtCopa = cargarImagenYgt(rutaImagen, espejo=espejo)
 
-    imprimirSeccion(f"1. OPERACIONES APLICADAS - Imagen: {nombreImg}")
-    print(f"  * Preprocesado global : Espejo horizontal = {ESPEJO_HORIZONTAL} | Correccion fondo R = Gauss FOV (sigma={SIGMA_FONDO}, umbral FOV={UMBRAL_FOV})")
-    print(f"  * Localizacion y ROI  : Maximo DoG en (G+R)/2 (sigma={SIGMA_GAUSS}-{SIGMA_FONDO}) | Recorte ROI = {TAM_ROI}x{TAM_ROI} px")
-    print(f"  * Segmentacion Disco  : Otsu en R corregido (FOV) -> Apertura ({TAM_APERTURA}px) -> limpiarBordes -> Cierre ({TAM_CIERRE}px) -> componentePrincipal")
-    print(
-        f"  * Preprocesado Copa   : Canal = {CANAL_COPA} | Cierre grises sin venas = {TAM_CIERRE_VASOS}px | "
-        f"Sin rampa lineal | Convex Hull sobre apertura"
-    )
-    print(
-        f"  * Ajuste Hough        : Disco = mitad {hough['lado_guia']} reflejada | "
-        f"Copa = contorno completo | Peso por centro en Copa (sigma={SIGMA_CENTRO_COPA}*R)"
-    )
-
-    imprimirSeccion("2. DATOS EXTRAIDOS")
-    print(f"  * Centroide detectado : ({cx}, {cy}) px")
-    print(f"  * Recorte ROI         : x=[{x1}, {x2}], y=[{y1}, {y2}]")
-    print(f"  * Umbrales Otsu       : Disco (R corr.) = {otsu['umbral_r']:.0f} | Copa ({CANAL_COPA} prep.) = {otsu['umbral_g']:.0f}")
-    print(f"  * Plano/rampa en disco: pendiente horizontal dx={pendienteX:+.3f}/px | vertical dy={pendienteY:+.3f}/px")
-    print("\n  Elipses ajustadas por Transformada de Hough (coordenadas dentro de la ROI):")
-    filasElipses = []
-    for nombre, elipse in [("Disco", hough["elipse_disco"]), ("Copa", hough["elipse_copa"])]:
-        if elipse is not None:
-            filasElipses.append([
-                nombre,
-                f"({elipse[0]:.1f}, {elipse[1]:.1f})",
-                f"{elipse[2]:.1f} px",
-                f"{elipse[3]:.1f} px",
-                f"{elipse[4]:.1f} grados",
-                str(elipse[5]),
-            ])
-        else:
-            filasElipses.append([nombre, "No detectada", "-", "-", "-", "0"])
-    imprimirTabla(
-        ["Estructura", "Centro (x, y)", "Semieje a", "Semieje b", "Angulo", "Votos"],
-        filasElipses,
-        alineaciones=["<", ">", ">", ">", ">", ">"],
-    )
-
-    tol = TOLERANCIA_FRONTERA_PX
-    imprimirSeccion(f"3. METRICAS DE LOCALIZACION Y SEGMENTACION (tolerancia frontera = {tol:.0f} px)")
-    estadoRoi = "Si (100 %)" if metricasLoc["disco_completo_en_roi"] else "No (parcial)"
-    imprimirTabla(
-        ["Error centroide", "Cobertura disco en ROI", "Disco completo en ROI"],
-        [[
-            f"{metricasLoc['error_centroide_px']:.1f} px",
-            f"{100 * metricasLoc['cobertura_disco_roi']:.1f} %",
-            estadoRoi,
-        ]],
-        alineaciones=[">", ">", "^"],
-    )
-
-    print()
-    filasSeg = []
-    for idxEst, (claveEst, nombreEst) in enumerate([("disco", "Disco"), ("copa", "Copa")]):
-        if idxEst > 0:
-            filasSeg.append(None)
-        nombreEtapa = "Otsu + Convex Hull" if claveEst == "copa" else "Otsu (cierre)"
-        for met, nombreM in [(metricasOtsu, nombreEtapa), (metricasHough, "Hough Elipses")]:
-            m = met[claveEst]
-            filasSeg.append([
-                f"{nombreEst} - {nombreM}",
-                f"{m['dice']:.3f}",
-                f"{m['iou']:.3f}",
-                f"{m['precision']:.3f}",
-                f"{m['sensibilidad']:.3f}",
-                f"{m['assd_px']:.1f} px",
-                f"{m['hd95_px']:.1f} px",
-                f"{m['hd_px']:.1f} px",
-                f"{m['bf_score']:.3f}",
-            ])
-    imprimirTabla(
-        ["Estructura / Metodo", "Dice", "IoU", "Prec", "Sens", "ASSD", "HD95", "HD", f"BF@{tol:.0f}px"],
-        filasSeg,
-        alineaciones=["<", ">", ">", ">", ">", ">", ">", ">", ">"],
-    )
-
-    imprimirSeccion("4. METRICAS DE RATIO COPA-DISCO (CDR VERTICAL)")
-    filasCdr = []
-    for met, nombreM in [(metricasOtsu, "Otsu (cierre)"), (metricasHough, "Hough Elipses")]:
-        c = met["cdr"]
-        filasCdr.append([
-            nombreM,
-            f"{c['altura_disco_pred']} px (GT: {c['altura_disco_gt']})",
-            f"{c['altura_copa_pred']} px (GT: {c['altura_copa_gt']})",
-            f"{c['cdr_pred']:.3f}",
-            f"{c['cdr_gt']:.3f}",
-            f"{c['error_cdr']:+.3f}",
-            f"{c['error_abs_cdr']:.3f}",
-        ])
-    imprimirTabla(
-        ["Metodo", "Altura Disco", "Altura Copa", "CDR Pred.", "CDR GT", "Error", "|Error|"],
-        filasCdr,
-        alineaciones=["<", ">", ">", ">", ">", ">", ">"],
-    )
-
-    # Clasificacion diagnostica final comparando el CDR obtenido con el umbral de Youden
-    cdrFinal = metricasHough["cdr"]["cdr_pred"]
-    _, diagPred = clasificarGlaucomaCdr(cdrFinal, UMBRAL_CDR_GLAUCOMA)
-    etiquetas = cargarEtiquetasIndice(RUTA_INDEX)
-    infoGt = etiquetas.get(nombreImg)
-    imprimirSeccion("RESULTADO DE LA EJECUCION (DIAGNOSTICO POR CDR)")
-    print(f"  * Imagen                : {nombreImg}")
-    print(f"  * CDR vertical predicho : {cdrFinal:.3f} (umbral Youden = {UMBRAL_CDR_GLAUCOMA:.4f})")
-    print(f"  * Prediccion del sistema: {diagPred.upper()}")
-    if infoGt is not None:
-        etiquetaReal = "Glaucoma" if infoGt["label"] == 1 else "Ojo sano"
-        estado = "ACIERTO" if diagPred == etiquetaReal else "ERROR"
-        print(f"  * Etiqueta real (GT)    : {etiquetaReal} [{estado}]")
-
-
-'''Ejecuta el flujo completo de la Variante 1 sobre RUTA_IMAGEN y guarda las figuras.'''
-def main():
-    nombreImg, imgRgb, gtDisco, gtCopa = cargarImagenYgt(RUTA_IMAGEN, carpetaMascaras=CARPETA_MASCARAS, espejo=ESPEJO_HORIZONTAL)
-
-    # Paso 1: correccion de fondo, localizacion DoG y recorte de ROI
-    loc = localizarYrecortarRoi(imgRgb, gtDisco, gtCopa, SIGMA_GAUSS, TAM_ROI, SIGMA_FONDO, UMBRAL_FOV)
-
-    # Paso 2: segmentacion en dos etapas (disco + copa preprocesada)
-    otsu = segmentarOtsuDosEtapas(
-        loc["roi_r"], loc["roi_g"], loc["roi_b"], TAM_APERTURA, TAM_CIERRE,
-        centroRoi=loc["centro_roi"], roiFov=loc["roi_fov"],
-        canalCopa=CANAL_COPA,
-        tamCierreVasos=TAM_CIERRE_VASOS,
-    )
-
-    # Paso 3: extraccion de contornos y ajuste de elipses por Hough
+    # Paso 1: correccion de iluminacion, localizacion DoG y recorte de la ROI
+    loc = localizarYrecortarRoi(imgRgb)
+    # La mitad limpia del disco es la que mira hacia el centro de la imagen
     usarMitadDerecha = loc["centro"][0] < (imgRgb.shape[1] // 2)
-    hough = ajustarHough(
-        otsu["cierre_r"], otsu["cierre_g"],
-        usarMitadDerecha=usarMitadDerecha,
-        sigmaCentroCopa=SIGMA_CENTRO_COPA,
-    )
 
-    # Paso 4: evaluacion cuantitativa frente al Ground Truth
-    metricasLoc = evaluarLocalizacion(loc["centro"], loc["caja_roi"], gtDisco)
-    metricasOtsu = evaluarSegmentacion(otsu["cierre_r"], otsu["cierre_g"], gtDisco, gtCopa, cajaRoi=loc["caja_roi"], toleranciaPx=TOLERANCIA_FRONTERA_PX)
-    metricasHough = evaluarSegmentacion(hough["mascara_elip_r"], hough["mascara_elip_g"], gtDisco, gtCopa, cajaRoi=loc["caja_roi"], toleranciaPx=TOLERANCIA_FRONTERA_PX)
+    # Paso 2: segmentacion del disco y, dentro de el, de la copa
+    disco = segmentarDisco(loc["roi_r"], loc["roi_fov"], loc["centro_roi"])
+    copa = segmentarCopa(loc["roi_rgb"], disco["disco"], loc["centro_roi"])
 
-    imprimirResumen(nombreImg, loc, otsu, hough, metricasLoc, metricasOtsu, metricasHough)
-    configVis = {
-        "sigma_gauss": SIGMA_GAUSS,
-        "sigma_fondo": SIGMA_FONDO,
-        "tam_roi": TAM_ROI,
-        "tam_apertura": TAM_APERTURA,
-        "tam_cierre": TAM_CIERRE,
-        "canal_copa": CANAL_COPA,
-        "tam_cierre_vasos": TAM_CIERRE_VASOS,
+    # Paso 3: ajuste de elipses por Hough
+    houghDisco = ajustarElipseDisco(disco["disco"], usarMitadDerecha)
+    houghCopa = ajustarElipseCopa(copa["copa"], houghDisco["elipse"])
+
+    # Paso 4: evaluacion de las mascaras de Otsu y de las elipses finales
+    cajaRoi = loc["caja_roi"]
+    return {
+        "nombre": nombreImg, "img_rgb": imgRgb, "gt_disco": gtDisco, "gt_copa": gtCopa,
+        "loc": loc, "disco": disco, "copa": copa, "hough_disco": houghDisco, "hough_copa": houghCopa,
+        "metricas_loc": evaluarLocalizacion(loc["centro"], cajaRoi, gtDisco),
+        "metricas_otsu": evaluarSegmentacion(disco["disco"], copa["copa"], gtDisco, gtCopa, cajaRoi, toleranciaPx),
+        "metricas_final": evaluarSegmentacion(houghDisco["mascara"], houghCopa["mascara"], gtDisco, gtCopa, cajaRoi, toleranciaPx),
     }
-    figuras = crearFiguras(imgRgb, loc, otsu, hough, metricasOtsu, metricasHough, config=configVis)
 
-    guardarEjecucion(figuras, nombreCarpeta=f"{nombreImg}_{ETIQUETA_METODO}", carpetaBase=CARPETA_SALIDA)
 
+def imprimirResumen(res):
+    """Muestra por consola los datos principales de la ejecucion."""
+    loc, metOtsu, metFinal = res["loc"], res["metricas_otsu"], res["metricas_final"]
+    pendienteX, pendienteY, _ = res["copa"]["coefs_rampa"]
+    metLoc = res["metricas_loc"]
+
+    print(f"\n=== VARIANTE 1 - {res['nombre']} ===")
+    print(f"Centro detectado: {loc['centro']} px | ROI (x1, y1, x2, y2) = {loc['caja_roi']}")
+    print(f"Umbrales Otsu: disco = {res['disco']['umbral']:.0f} | copa = {res['copa']['umbral']:.0f}")
+    print(f"Rampa en disco: dx = {pendienteX:+.3f}/px | dy = {pendienteY:+.3f}/px")
+    imprimirElipse("Elipse disco", res["hough_disco"]["elipse"])
+    imprimirElipse("Elipse copa", res["hough_copa"]["elipse"])
+    print(f"Localizacion: error centroide = {metLoc['error_centroide_px']:.1f} px | "
+          f"cobertura = {100 * metLoc['cobertura_disco_roi']:.1f} %")
+    imprimirMetricas("Disco - Otsu", metOtsu["disco"])
+    imprimirMetricas("Disco - Hough", metFinal["disco"])
+    imprimirMetricas("Copa - Otsu + Convex Hull", metOtsu["copa"])
+    imprimirMetricas("Copa - Hough", metFinal["copa"])
+    for nombre, met in [("Otsu", metOtsu), ("Hough", metFinal)]:
+        c = met["cdr"]
+        print(f"CDR {nombre}: pred = {c['cdr_pred']:.3f} | GT = {c['cdr_gt']:.3f} | error = {c['error_cdr']:+.3f}")
+    imprimirDiagnostico(res["nombre"], metFinal["cdr"]["cdr_pred"], UMBRAL_CDR_GLAUCOMA)
+
+
+def main():
+    res = procesarImagen(RUTA_IMAGEN)
+    imprimirResumen(res)
+    guardarEjecucion(crearFigurasV1(res, TAM_CIERRE_VASOS), f"{res['nombre']}_{ETIQUETA_METODO}")
     plt.show()
 
 
