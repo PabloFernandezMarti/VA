@@ -1,0 +1,125 @@
+{
+  "subset_name": "private_set (25 images)",
+  "size": 24,
+  "source": "REFUGE train split - full-size images and masks",
+  "g0025": {
+    "id": "g0025",
+    "label": 1,
+    "label_text": "glaucoma"
+  },
+  "g0030": {
+    "id": "g0030",
+    "label": 1,
+    "label_text": "glaucoma"
+  },
+  "g0033": {
+    "id": "g0033",
+    "label": 1,
+    "label_text": "glaucoma"
+  },
+  "g0039": {
+    "id": "g0039",
+    "label": 1,
+    "label_text": "glaucoma"
+  },
+  "g0019": {
+    "id": "g0019",
+    "label": 1,
+    "label_text": "glaucoma"
+  },
+  "g0040": {
+    "id": "g0040",
+    "label": 1,
+    "label_text": "glaucoma"
+  },
+  "g0012": {
+    "id": "g0012",
+    "label": 1,
+    "label_text": "glaucoma"
+  },
+  "g0020": {
+    "id": "g0020",
+    "label": 1,
+    "label_text": "glaucoma"
+  },
+  "g0038": {
+    "id": "g0038",
+    "label": 1,
+    "label_text": "glaucoma"
+  },
+  "g0022": {
+    "id": "g0022",
+    "label": 1,
+    "label_text": "glaucoma"
+  },
+  "g0006": {
+    "id": "g0006",
+    "label": 1,
+    "label_text": "glaucoma"
+  },
+  "g0028": {
+    "id": "g0028",
+    "label": 1,
+    "label_text": "glaucoma"
+  },
+  "n0219": {
+    "id": "n0219",
+    "label": 0,
+    "label_text": "normal"
+  },
+  "n0007": {
+    "id": "n0007",
+    "label": 0,
+    "label_text": "normal"
+  },
+  "n0265": {
+    "id": "n0265",
+    "label": 0,
+    "label_text": "normal"
+  },
+  "n0286": {
+    "id": "n0286",
+    "label": 0,
+    "label_text": "normal"
+  },
+  "n0020": {
+    "id": "n0020",
+    "label": 0,
+    "label_text": "normal"
+  },
+  "n0101": {
+    "id": "n0101",
+    "label": 0,
+    "label_text": "normal"
+  },
+  "n0153": {
+    "id": "n0153",
+    "label": 0,
+    "label_text": "normal"
+  },
+  "n0214": {
+    "id": "n0214",
+    "label": 0,
+    "label_text": "normal"
+  },
+  "n0128": {
+    "id": "n0128",
+    "label": 0,
+    "label_text": "normal"
+  },
+  "n0093": {
+    "id": "n0093",
+    "label": 0,
+    "label_text": "normal"
+  },
+  "n0122": {
+    "id": "n0122",
+    "label": 0,
+    "label_text": "normal"
+  },
+  "n0051": {
+    "id": "n0051",
+    "label": 0,
+    "label_text": "normal"
+  }
+}
